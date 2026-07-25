@@ -1,0 +1,11 @@
+server:
+  port: 8080
+
+spring:
+  ai:
+    openai:
+      base-url: https://api.groq.com/openai
+      api-key: ${GROQ_API_KEY}
+      chat:
+        options:
+          model: llama3-8b-8192 # Ou o modelo que preferir do Groq
