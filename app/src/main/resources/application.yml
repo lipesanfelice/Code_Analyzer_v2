@@ -4,8 +4,11 @@ server:
 spring:
   ai:
     openai:
-      base-url: https://api.groq.com/openai
-      api-key: ${GROQ_API_KEY}
+      # Pega a URL da Groq se configurada, ou usa o endpoint oficial da OpenAI por padrão
+      base-url: ${OPENAI_BASE_URL:https://api.groq.com/openai}
+      # Tenta pegar a chave da OpenAI; se não existir, usa a chave da Groq
+      api-key: ${SPRING_AI_OPENAI_API_KEY:${GROQ_API_KEY:}}
       chat:
         options:
-          model: llama3-8b-8192 # Ou o modelo que preferir do Groq
+          # Modelo padrão (exemplo: llama3-8b-8192 para Groq ou gpt-4o-mini para OpenAI)
+          model: ${OPENAI_MODEL:llama3-8b-8192}
