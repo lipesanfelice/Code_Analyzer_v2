@@ -1,14 +1,45 @@
 server:
-  port: 8080
+  port: ${PORT:8080}
+  error:
+    include-message: always
 
 spring:
-  ai:
-    openai:
-      # Pega a URL da Groq se configurada, ou usa o endpoint oficial da OpenAI por padrão
-      base-url: ${OPENAI_BASE_URL:https://api.groq.com/openai}
-      # Tenta pegar a chave da OpenAI; se não existir, usa a chave da Groq
-      api-key: ${SPRING_AI_OPENAI_API_KEY:${GROQ_API_KEY:}}
-      chat:
-        options:
-          # Modelo padrão (exemplo: llama3-8b-8192 para Groq ou gpt-4o-mini para OpenAI)
-          model: ${OPENAI_MODEL:llama3-8b-8192}
+  application:
+    name: code-analyzer
+  servlet:
+    multipart:
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:10MB}
+      max-request-size: ${UPLOAD_MAX_FILE_SIZE:10MB}
+  mvc:
+    async:
+      request-timeout: -1
+
+app:
+  ia:
+    # Provedores prontos: groq, openai, gemini, openrouter, ollama.
+    # Qualquer outro serviço compatível com a API OpenAI funciona definindo IA_BASE_URL.
+    provedor: ${IA_PROVEDOR:groq}
+    base-url: ${IA_BASE_URL:}
+    # Usa IA_API_KEY; para compatibilidade, também aceita GROQ_API_KEY e OPENAI_API_KEY.
+    api-key: ${IA_API_KEY:${GROQ_API_KEY:${OPENAI_API_KEY:}}}
+    modelo: ${IA_MODELO:}
+    temperatura: ${IA_TEMPERATURA:0.2}
+    timeout: ${IA_TIMEOUT:120s}
+    max-tentativas: ${IA_MAX_TENTATIVAS:3}
+    gerar-explicacoes: ${IA_GERAR_EXPLICACOES:true}
+  execucao:
+    # Executa os testes gerados (compila e roda) e aplica o auto-healing quando falham.
+    # ATENÇÃO: isso executa o código enviado pelo usuário nesta máquina.
+    habilitada: ${EXECUCAO_HABILITADA:true}
+    max-tentativas: ${EXECUCAO_MAX_TENTATIVAS:3}
+    timeout: ${EXECUCAO_TIMEOUT:90s}
+    max-saida-caracteres: 20000
+  entrada:
+    max-arquivos: ${ENTRADA_MAX_ARQUIVOS:15}
+    max-bytes-por-arquivo: 200000
+    max-bytes-descompactados: 20000000
+  jobs:
+    diretorio-trabalho: ${DIRETORIO_TRABALHO:}
+    tempo-de-vida: ${JOBS_TEMPO_DE_VIDA:2h}
+    max-concorrentes: ${JOBS_MAX_CONCORRENTES:2}
+    max-na-fila: ${JOBS_MAX_NA_FILA:20}

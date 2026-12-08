@@ -1,12 +1,27 @@
-# Ignore Gradle project-specific cache directory
-.gradle
-
-# Ignore Gradle build output directory
-build
-# Build outputs
-/build/
-/.gradle/
+# Gradle
+.gradle/
+build/
 app/build/
 app/bin/
 out/
 *.class
+
+# IDEs
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Segredos e configurações locais
+.env
+*.env
+application-local.yml
+
+# Saídas de execução da ferramenta
+workspace/
+app/workspace/
