@@ -83,8 +83,11 @@ public class GerenciadorAnalises {
     public Analise iniciar(EntradaProjeto projeto, String origem) {
         if (!ia.configurado()) {
             throw new ServicoIndisponivelException("A IA não está configurada neste servidor. "
-                    + "Defina a variável de ambiente IA_API_KEY (ou GROQ_API_KEY) e reinicie a aplicação.");
+                    + "Defina IA_API_KEY no arquivo .env (ou use o Ollama, local e gratuito) e reinicie a aplicação.");
         }
+        ia.problema().ifPresent(p -> {
+            throw new ServicoIndisponivelException(p);
+        });
         Analise analise = new Analise(projeto, origem, ia.descricao(), relogio);
         analises.put(analise.id(), analise);
         try {

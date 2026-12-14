@@ -20,17 +20,21 @@ spring:
 
 app:
   ia:
-    # Provedores prontos: groq, openai, gemini, openrouter, ollama.
+    # Provedores prontos: ollama (local e gratuito), groq, openai, gemini, openrouter.
+    # Sem IA_PROVEDOR, usa o Ollama; se houver uma chave de API, usa a Groq (como nas versões anteriores).
     # Qualquer outro serviço compatível com a API OpenAI funciona definindo IA_BASE_URL.
-    provedor: ${IA_PROVEDOR:groq}
+    provedor: ${IA_PROVEDOR:}
     base-url: ${IA_BASE_URL:}
     # Usa IA_API_KEY; para compatibilidade, também aceita GROQ_API_KEY e OPENAI_API_KEY.
     api-key: ${IA_API_KEY:${GROQ_API_KEY:${OPENAI_API_KEY:}}}
     modelo: ${IA_MODELO:}
     temperatura: ${IA_TEMPERATURA:0.2}
-    timeout: ${IA_TIMEOUT:120s}
+    # Modelos locais (Ollama) sem placa de vídeo podem levar alguns minutos por resposta
+    timeout: ${IA_TIMEOUT:300s}
     max-tentativas: ${IA_MAX_TENTATIVAS:3}
     gerar-explicacoes: ${IA_GERAR_EXPLICACOES:true}
+    # Janela de contexto (tokens) usada pelo Ollama; aumente para projetos grandes se houver memória
+    contexto: ${IA_CONTEXTO:16384}
   execucao:
     # Executa os testes gerados (compila e roda) e aplica o auto-healing quando falham.
     # ATENÇÃO: isso executa o código enviado pelo usuário nesta máquina.

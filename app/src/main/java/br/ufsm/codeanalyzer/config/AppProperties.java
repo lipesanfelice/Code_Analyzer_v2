@@ -23,14 +23,17 @@ public record AppProperties(
         @Valid @NotNull Jobs jobs) {
 
     public record Ia(
-            @DefaultValue("groq") String provedor,
+            /** Vazio: Ollama (local), ou Groq se houver chave de API ou IA_BASE_URL personalizada. */
+            @DefaultValue("") String provedor,
             String baseUrl,
             String apiKey,
             String modelo,
             @DefaultValue("0.2") @DecimalMin("0.0") @DecimalMax("2.0") double temperatura,
-            @DefaultValue("120s") Duration timeout,
+            @DefaultValue("300s") Duration timeout,
             @DefaultValue("3") @Min(1) int maxTentativas,
-            @DefaultValue("true") boolean gerarExplicacoes) {
+            @DefaultValue("true") boolean gerarExplicacoes,
+            /** Janela de contexto (tokens) pedida ao Ollama; o padrão dele é pequeno demais para os prompts. */
+            @DefaultValue("16384") @Min(2048) int contexto) {
     }
 
     public record Execucao(

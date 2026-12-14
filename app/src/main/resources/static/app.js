@@ -28,6 +28,7 @@ const estado = {
   somenteFalhas: false,
   executando: false,
   assinaturaExecucao: null,
+  verificacaoIa: null,
 };
 
 const ROTULOS_CASO = {
@@ -334,15 +335,7 @@ async function carregarInfo() {
   const info = estado.info;
   $('#versao').textContent = 'v' + info.versao;
 
-  const pilula = $('#status-ia');
-  pilula.hidden = false;
-  pilula.textContent = info.ia.configurada ? 'IA: ' + info.ia.descricao : 'IA não configurada';
-  pilula.title = pilula.textContent;
-  pilula.classList.toggle('desligada', !info.ia.configurada);
-  if (!info.ia.configurada) {
-    mostrarAlerta($('#aviso-ia'), 'A IA não está configurada neste servidor. Defina a variável de ambiente IA_API_KEY '
-      + '(ou GROQ_API_KEY) e reinicie a aplicação. Veja o README para outros provedores.');
-  }
+  atualizarStatusIa(info.ia);
 
   const select = $('#linguagem');
   select.innerHTML = info.linguagens.map(l =>
@@ -356,6 +349,31 @@ async function carregarInfo() {
   $('#limite-arquivos').textContent = `Até ${info.limites.maxArquivos} arquivos são analisados por envio `
     + `(máx. ${formatarBytes(info.limites.maxBytesPorArquivo)} por arquivo, ${formatarBytes(info.limites.maxBytesUpload)} por upload).`;
   atualizarDicaExecucao();
+}
+
+/** Pílula e aviso do estado da IA. Se houver um problema (ex.: Ollama fechado), verifica de novo a cada 10 s. */
+function atualizarStatusIa(ia) {
+  const pilula = $('#status-ia');
+  const ok = ia.configurada && !ia.problema;
+  pilula.hidden = false;
+  pilula.textContent = !ia.configurada ? 'IA não configurada' : 'IA: ' + ia.descricao + (ia.problema ? ' (indisponível)' : '');
+  pilula.title = ia.problema || pilula.textContent;
+  pilula.classList.toggle('desligada', !ok);
+  if (!ia.configurada) {
+    mostrarAlerta($('#aviso-ia'), 'A IA não está configurada neste servidor. Use o Ollama (local e gratuito) ou defina '
+      + 'IA_API_KEY no arquivo .env e reinicie a aplicação. Veja o README.');
+  } else {
+    mostrarAlerta($('#aviso-ia'), ia.problema || '');
+  }
+  clearTimeout(estado.verificacaoIa);
+  if (ia.configurada && ia.problema) {
+    estado.verificacaoIa = setTimeout(async () => {
+      try {
+        const resposta = await fetch('/api/info');
+        if (resposta.ok) atualizarStatusIa((await resposta.json()).ia);
+      } catch { /* servidor fora do ar: tenta na próxima */ }
+    }, 10000);
+  }
 }
 
 function atualizarDicaExecucao() {

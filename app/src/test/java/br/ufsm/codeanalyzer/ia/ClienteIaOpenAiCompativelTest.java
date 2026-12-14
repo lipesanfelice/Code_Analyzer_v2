@@ -31,6 +31,8 @@ class ClienteIaOpenAiCompativelTest {
     final List<JsonNode> recebidas = new ArrayList<>();
     final List<String> autorizacoes = new ArrayList<>();
     final ObjectMapper json = new ObjectMapper();
+    /** Resposta do GET /api/tags do Ollama simulado (null: responde 500). */
+    volatile String tags = "{\"models\":[]}";
 
     @BeforeEach
     void iniciar() throws IOException {
@@ -47,7 +49,22 @@ class ClienteIaOpenAiCompativelTest {
             troca.getResponseBody().write(corpo);
             troca.close();
         });
+        // API nativa do Ollama
+        servidor.createContext("/api/chat", troca -> {
+            recebidas.add(json.readTree(troca.getRequestBody()));
+            autorizacoes.add(troca.getRequestHeaders().getFirst("Authorization"));
+            Resposta r = respostas.isEmpty() ? new Resposta(500, "sem resposta") : respostas.poll();
+            responder(troca, r.status(), r.corpo());
+        });
+        servidor.createContext("/api/tags", troca -> responder(troca, tags == null ? 500 : 200, tags == null ? "erro" : tags));
         servidor.start();
+    }
+
+    private static void responder(com.sun.net.httpserver.HttpExchange troca, int status, String texto) throws IOException {
+        byte[] corpo = texto.getBytes(StandardCharsets.UTF_8);
+        troca.sendResponseHeaders(status, corpo.length);
+        troca.getResponseBody().write(corpo);
+        troca.close();
     }
 
     @AfterEach
@@ -56,12 +73,19 @@ class ClienteIaOpenAiCompativelTest {
     }
 
     ClienteIaOpenAiCompativel cliente(String provedor, String chave) {
+        return cliente(provedor, chave, "http://127.0.0.1:" + servidor.getAddress().getPort() + "/v1/", "modelo-x");
+    }
+
+    ClienteIaOpenAiCompativel cliente(String provedor, String chave, String url, String modelo) {
         AppProperties base = Configuracoes.padrao();
-        String url = "http://127.0.0.1:" + servidor.getAddress().getPort() + "/v1/";
         AppProperties props = new AppProperties(
-                new AppProperties.Ia(provedor, url, chave, "modelo-x", 0.3, Duration.ofSeconds(10), 3, true),
+                new AppProperties.Ia(provedor, url, chave, modelo, 0.3, Duration.ofSeconds(10), 3, true, 8192),
                 base.execucao(), base.entrada(), base.jobs());
         return new ClienteIaOpenAiCompativel(props, json);
+    }
+
+    String raizOllama() {
+        return "http://127.0.0.1:" + servidor.getAddress().getPort();
     }
 
     static String ok(String conteudo) {
@@ -119,11 +143,68 @@ class ClienteIaOpenAiCompativelTest {
         assertThatThrownBy(() -> cliente("groq", " ").completar("s", "u"))
                 .isInstanceOfSatisfying(IaException.class, e -> assertThat(e.fatal()).isTrue());
         assertThat(cliente("ollama", "").configurado()).isTrue();     // local, sem chave
-        ClienteIaOpenAiCompativel semChave = cliente("ollama", "");
-        respostas.add(new Resposta(200, ok("x")));
-        semChave.completar("s", "u");
-        assertThat(autorizacoes.get(0)).isNull();
         assertThat(cliente("groq", "k").descricao()).isEqualTo("groq / modelo-x");
+        assertThat(cliente("groq", "k").problema()).isEmpty();          // só o Ollama é verificado
+    }
+
+    @Test
+    void semProvedorDefinidoUsaOllamaOuGroqSeHouverChave() {
+        assertThat(cliente("", "", null, null).descricao()).isEqualTo("ollama / qwen2.5-coder:7b");
+        assertThat(cliente(null, "k", null, null).descricao()).isEqualTo("groq / llama-3.3-70b-versatile");
+        assertThat(cliente("", "k", "http://meu-servidor/v1", "m").descricao()).isEqualTo("personalizado / m");
+    }
+
+    @Test
+    void ollamaUsaApiNativaComJanelaDeContexto() {
+        respostas.add(new Resposta(200, "{\"model\":\"modelo-x\",\"message\":{\"role\":\"assistant\",\"content\":\"oi\"},\"done\":true}"));
+
+        // aceita o endereço no formato OpenAI (".../v1") e usa a raiz
+        assertThat(cliente("ollama", "", raizOllama() + "/v1", "modelo-x").completar("sistema", "usuário")).isEqualTo("oi");
+        JsonNode corpo = recebidas.get(0);
+        assertThat(corpo.get("stream").asBoolean()).isFalse();
+        assertThat(corpo.at("/options/num_ctx").asInt()).isEqualTo(8192);
+        assertThat(corpo.at("/options/temperature").asDouble()).isEqualTo(0.3);
+        assertThat(corpo.at("/messages/1/content").asText()).isEqualTo("usuário");
+        assertThat(autorizacoes.get(0)).isNull();
+    }
+
+    @Test
+    void ollamaComModeloNaoBaixadoEhFatalComInstrucao() {
+        respostas.add(new Resposta(404, "{\"error\":\"model 'modelo-x' not found, try pulling it first\"}"));
+
+        assertThatThrownBy(() -> cliente("ollama", "", raizOllama(), "modelo-x").completar("s", "u"))
+                .isInstanceOfSatisfying(IaException.class, e -> {
+                    assertThat(e.fatal()).isTrue();
+                    assertThat(e.getMessage()).contains("ollama pull modelo-x");
+                });
+    }
+
+    @Test
+    void ollamaFechadoEhFatalComInstrucao() throws IOException {
+        int portaLivre;
+        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+            portaLivre = s.getLocalPort();
+        }
+        ClienteIaOpenAiCompativel c = cliente("ollama", "", "http://127.0.0.1:" + portaLivre, "modelo-x");
+
+        assertThatThrownBy(() -> c.completar("s", "u"))
+                .isInstanceOfSatisfying(IaException.class, e -> {
+                    assertThat(e.fatal()).isTrue();
+                    assertThat(e.getMessage()).contains("Não foi possível conectar ao Ollama").contains("ollama serve");
+                });
+        assertThat(c.problema()).hasValueSatisfying(p -> assertThat(p).contains("Não foi possível conectar ao Ollama"));
+    }
+
+    @Test
+    void verificaSeOModeloDoOllamaFoiBaixado() {
+        tags = "{\"models\":[{\"name\":\"llama3.1:latest\"},{\"name\":\"qwen2.5-coder:7b\"}]}";
+
+        assertThat(cliente("ollama", "", raizOllama(), "qwen2.5-coder:7b").problema()).isEmpty();
+        assertThat(cliente("ollama", "", raizOllama(), "llama3.1").problema()).isEmpty();   // tag "latest" implícita
+        assertThat(cliente("ollama", "", raizOllama(), "qwen2.5-coder:14b").problema())
+                .hasValueSatisfying(p -> assertThat(p).contains("ollama pull qwen2.5-coder:14b"));
+        tags = null;
+        assertThat(cliente("ollama", "", raizOllama(), "x").problema()).hasValueSatisfying(p -> assertThat(p).contains("HTTP 500"));
     }
 
     @Test

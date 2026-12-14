@@ -7,15 +7,17 @@
 #    • Python 3 + pytest + coverage.py — testes Python
 #    • Node.js 22                — testes JavaScript (node:test + cobertura)
 #    • Go                        — testes Go (go test + cobertura)
+#    • Ollama + modelo de código — a IA, rodando localmente (grátis, sem chave)
 #  e compila o programa (app/build/libs/code-analyzer.jar).
 #
 #  O que já estiver instalado na versão certa é reaproveitado. O que faltar é
-#  baixado para a pasta .ferramentas/ do projeto (sem precisar de root). Apenas
-#  o Python, se não existir, é instalado pelo gerenciador de pacotes do sistema.
+#  baixado para a pasta .ferramentas/ do projeto (sem precisar de root). O Python
+#  (se não existir) e o Ollama são instalados no sistema e podem pedir a senha.
 #
 #  Uso:  ./instalar.sh [opções]
 #    -s, --sim           não faz perguntas (responde "sim" a tudo)
-#        --sem-chave     não pergunta a chave da API da IA
+#        --ollama        passa a usar o Ollama mesmo que o .env tenha outro provedor
+#        --sem-ia        não configura a IA (Ollama ou chave de API)
 #        --sem-compilar  não compila o programa
 #    -h, --ajuda         mostra esta ajuda
 # =============================================================================
@@ -26,12 +28,14 @@ RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$RAIZ/scripts/ambiente.sh"
 
 SIM=0
-PERGUNTAR_CHAVE=1
+CONFIGURAR_IA=1
+FORCAR_OLLAMA=0
 COMPILAR=1
 for arg in "$@"; do
   case "$arg" in
     -s|--sim) SIM=1 ;;
-    --sem-chave) PERGUNTAR_CHAVE=0 ;;
+    --ollama) FORCAR_OLLAMA=1 ;;
+    --sem-ia|--sem-chave) CONFIGURAR_IA=0 ;;
     --sem-compilar) COMPILAR=0 ;;
     -h|--ajuda) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) erro "Opção desconhecida: $arg (use --ajuda)"; exit 2 ;;
@@ -261,31 +265,137 @@ if [ "$COMPILAR" = 1 ]; then
   ok "Programa gerado em app/build/libs/code-analyzer.jar"
 fi
 
-# ----------------------------------------------------------------- chave da IA
-ARQ_ENV="$RAIZ/.env"
-if [ "$PERGUNTAR_CHAVE" = 1 ] && [ "$SIM" = 0 ] && [ -t 0 ]; then
-  if [ -n "${IA_API_KEY:-}${GROQ_API_KEY:-}" ] || { [ -f "$ARQ_ENV" ] && grep -q '^IA_API_KEY=.\+' "$ARQ_ENV"; }; then
-    titulo "Chave da IA"
-    ok "Chave da API já configurada."
-  else
-    titulo "Chave da IA"
-    echo "  O Code Analyzer usa a API da Groq (gratuita) por padrão."
-    echo "  Crie uma chave em https://console.groq.com/keys e cole abaixo."
-    echo "  (Deixe em branco para configurar depois no arquivo .env)"
-    read -r -s -p "  Chave da API: " CHAVE || true
-    echo
-    if [ -n "${CHAVE:-}" ]; then
-      umask 077
-      {
-        echo "# Configuração local do Code Analyzer (não versionada). Veja o README para as opções."
-        echo "IA_PROVEDOR=groq"
-        echo "IA_API_KEY=$CHAVE"
-      } > "$ARQ_ENV"
-      ok "Chave salva em .env (somente o seu usuário pode ler este arquivo)."
+# ----------------------------------------------------------------- IA (Ollama)
+OLLAMA_PID=""
+parar_ollama_temporario() { # encerra o "ollama serve" aberto só para a instalação
+  if [ -n "$OLLAMA_PID" ]; then kill "$OLLAMA_PID" 2>/dev/null || true; OLLAMA_PID=""; fi
+}
+trap parar_ollama_temporario EXIT
+
+memoria_gb() { # memória RAM total, arredondada
+  local bytes=0
+  if [ "$SO" = mac ]; then bytes="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+  else bytes="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo 2>/dev/null || echo 0)"; fi
+  echo $(( (${bytes:-0} + 536870912) / 1073741824 ))
+}
+
+tamanho_modelo() {
+  case "$1" in
+    *:3b) echo "cerca de 1,9 GB" ;;
+    *:7b) echo "cerca de 4,7 GB" ;;
+    *:14b) echo "cerca de 9 GB" ;;
+    *) echo "alguns GB" ;;
+  esac
+}
+
+instalar_ollama() {
+  if [ "$SO" = mac ]; then
+    if command -v brew >/dev/null 2>&1; then
+      brew install ollama
     else
-      aviso "Sem chave: o programa abre, mas não gera testes até você configurar IA_API_KEY no arquivo .env."
+      erro "Baixe o Ollama em https://ollama.com/download, abra-o e rode o instalador novamente."
+      return 1
+    fi
+  else
+    # Script oficial do Ollama: instala o programa e, com systemd, deixa o serviço rodando
+    curl -fsSL https://ollama.com/install.sh | sh
+  fi
+}
+
+# Alternativa em nuvem, oferecida quando o usuário não quer (ou não consegue) usar o Ollama
+pedir_chave_groq() {
+  [ "$SIM" = 0 ] && [ -t 0 ] || return 1
+  echo "  Alternativa: a API da Groq (gratuita, na nuvem). Crie uma chave em https://console.groq.com/keys"
+  echo "  e cole abaixo, ou deixe em branco para configurar depois."
+  local chave
+  read -r -s -p "  Chave da API da Groq: " chave || true
+  echo
+  [ -n "$chave" ] || return 1
+  definir_env IA_PROVEDOR groq
+  definir_env IA_API_KEY "$chave"
+  remover_env IA_MODELO      # o modelo e o endereço do Ollama não valem para a Groq
+  remover_env IA_BASE_URL
+  ok "Groq configurada: chave salva em .env (somente o seu usuário pode ler este arquivo)."
+}
+
+sem_ia() {
+  pedir_chave_groq && return 0
+  aviso "Sem IA: o programa abre, mas só gera testes depois que o Ollama estiver instalado"
+  aviso "(rode ./instalar.sh de novo) ou que uma chave de API for configurada no .env."
+}
+
+configurar_ia() {
+  titulo "IA"
+  local provedor modelo memoria
+  provedor="$(provedor_ia)"
+  if [ "$FORCAR_OLLAMA" = 1 ] && [ "$provedor" != ollama ]; then
+    definir_env IA_PROVEDOR ollama
+    remover_env IA_MODELO      # eram do provedor anterior
+    remover_env IA_BASE_URL
+    provedor="$(provedor_ia)"
+    [ "$provedor" = ollama ] || aviso "A variável de ambiente IA_PROVEDOR=$provedor tem prioridade sobre o .env."
+  fi
+  if [ "$provedor" != ollama ]; then
+    ok "IA configurada: $provedor. Para usar a IA local (Ollama), rode: ./instalar.sh --ollama"
+    return 0
+  fi
+
+  echo "  A IA roda no seu computador com o Ollama: gratuita, sem chave de API e sem enviar o código para fora."
+  if ! command -v ollama >/dev/null 2>&1 && ! ollama_respondendo; then
+    aviso "Ollama não encontrado."
+    if confirmar "Instalar o Ollama (https://ollama.com; pode pedir a senha)?" && instalar_ollama \
+      && command -v ollama >/dev/null 2>&1; then
+      ok "Ollama instalado."
+    else
+      aviso "Ollama não instalado."
+      sem_ia
+      return 0
     fi
   fi
+
+  if ! ollama_respondendo; then
+    if iniciar_ollama "$FERRAMENTAS/ollama.log"; then
+      ok "Servidor do Ollama aberto temporariamente para baixar o modelo."
+    else
+      parar_ollama_temporario
+      erro "O Ollama não respondeu em $(url_ollama) (veja .ferramentas/ollama.log)."
+      sem_ia
+      return 0
+    fi
+  fi
+  ok "Ollama respondendo em $(url_ollama)"
+
+  modelo="$(config_ia IA_MODELO)"
+  if [ -z "$modelo" ]; then
+    memoria="$(memoria_gb)"
+    if [ "$memoria" -ge 24 ]; then modelo="qwen2.5-coder:14b"
+    elif [ "$memoria" -ge 8 ]; then modelo="qwen2.5-coder:7b"
+    else modelo="qwen2.5-coder:3b"; fi
+    echo "  Memória RAM: ${memoria} GB → modelo escolhido: $modelo (dá para trocar em IA_MODELO no .env)"
+  fi
+
+  if modelo_baixado "$modelo"; then
+    ok "Modelo $modelo já baixado."
+  elif ! command -v ollama >/dev/null 2>&1; then
+    aviso "Baixe o modelo no computador do Ollama com: ollama pull $modelo"
+  elif confirmar "Baixar o modelo $modelo ($(tamanho_modelo "$modelo"); só na primeira vez)?"; then
+    if OLLAMA_HOST="$(url_ollama)" ollama pull "$modelo"; then
+      ok "Modelo $modelo baixado."
+    else
+      aviso "Não foi possível baixar o modelo agora. Tente depois com: ollama pull $modelo"
+    fi
+  else
+    aviso "Sem o modelo a IA não responde. Baixe-o depois com: ollama pull $modelo"
+  fi
+  parar_ollama_temporario
+
+  definir_env IA_PROVEDOR ollama
+  definir_env IA_MODELO "$modelo"
+  ok "Configuração salva em .env (IA_PROVEDOR=ollama, IA_MODELO=$modelo)."
+}
+
+if [ "$CONFIGURAR_IA" = 1 ]; then
+  configurar_ia
 fi
 
 # ----------------------------------------------------------------- resumo
@@ -298,5 +408,14 @@ else
 fi
 printf '  %-10s %s\n' "Node.js" "$(command -v node >/dev/null 2>&1 && node --version || echo 'não instalado (testes JavaScript não serão executados)')"
 printf '  %-10s %s\n' "Go" "$(command -v go >/dev/null 2>&1 && go env GOVERSION || echo 'não instalado (testes Go não serão executados)')"
+if [ "$(provedor_ia)" = ollama ]; then
+  if ! command -v ollama >/dev/null 2>&1 && ! ollama_respondendo; then
+    printf '  %-10s %s\n' "IA" "Ollama não instalado (o programa não gera testes até configurar a IA)"
+  else
+    printf '  %-10s %s\n' "IA" "Ollama, modelo $(modelo_ollama)"
+  fi
+else
+  printf '  %-10s %s\n' "IA" "$(provedor_ia)"
+fi
 echo
 ok "Instalação concluída. Para abrir o programa, execute: ./iniciar.sh"

@@ -58,7 +58,9 @@ Tudo acontece em segundo plano: a interface acompanha o progresso **em tempo rea
 - ▶️ Aba **Executar testes**: rode novamente **todos os testes** ou **apenas os escolhidos**, e veja o resultado
   de cada teste (passou, falhou, ignorado), a duração, a mensagem de falha, a saída do terminal e a cobertura
 - 📦 Download de um **.zip** com os testes na estrutura de pastas do projeto e um `RELATORIO.md`
-- 🔌 **Vários provedores de IA**: Groq, OpenAI, Gemini, OpenRouter, Ollama (local) ou qualquer API compatível com OpenAI
+- 🏠 **IA local e gratuita** com o [Ollama](https://ollama.com): sem chave de API, sem limite de uso e sem enviar o
+  código para fora do computador
+- 🔌 Também funciona com **Groq, OpenAI, Gemini, OpenRouter** ou qualquer API compatível com a da OpenAI
 - 🛡️ Proteções contra *zip slip*, *zip bomb*, arquivos binários, laços infinitos e vazamento de segredos para o código executado
 
 ### Linguagens
@@ -94,31 +96,38 @@ O **instalador** verifica o que já existe na máquina e instala apenas o que fa
 | Python 3 + pytest + coverage.py | testes Python | Python pelo sistema (winget/apt/dnf/pacman/zypper/Homebrew); pytest e coverage em `.ferramentas/python` |
 | Node.js 22 | testes JavaScript | baixado para `.ferramentas/node` |
 | Go | testes Go | baixado para `.ferramentas/go` |
+| **Ollama** + modelo `qwen2.5-coder` | a IA, rodando no próprio computador | Ollama pelo instalador oficial (winget no Windows, Homebrew no macOS, script do ollama.com no Linux); o modelo com `ollama pull` |
 
 Os downloads vêm dos sites oficiais e têm o **checksum SHA-256 conferido**. Tudo fica dentro da pasta
-`.ferramentas/` do projeto: não é preciso ser administrador (exceto para instalar o Python, se ele não existir)
-e, para desinstalar, basta apagar a pasta. Ao final, o instalador compila o programa e pede a **chave da API da
-IA** (a [Groq](https://console.groq.com/keys) oferece uma gratuita), que fica salva no arquivo `.env`.
+`.ferramentas/` do projeto: não é preciso ser administrador (exceto para instalar o Python, se ele não existir,
+e o Ollama no Linux) e, para desinstalar, basta apagar a pasta. Por fim, o instalador compila o programa,
+escolhe o modelo de IA pela memória do computador (veja [IA local com o Ollama](#-ia-local-com-o-ollama)),
+baixa esse modelo uma única vez e grava a escolha no arquivo `.env`. Se você não quiser o Ollama, ele oferece
+usar uma chave gratuita da [Groq](https://console.groq.com/keys) no lugar.
 
-O **inicializador** coloca essas ferramentas no `PATH`, mostra quais linguagens serão executadas, recompila o
+O **inicializador** coloca essas ferramentas no `PATH`, mostra quais linguagens serão executadas, **abre o
+Ollama** se ele ainda não estiver rodando (e o fecha ao sair), avisa se o modelo não foi baixado, recompila o
 programa se o código mudou, inicia o servidor (se a porta 8080 estiver ocupada, usa a próxima livre) e abre o
 navegador. Para encerrar, pressione **Ctrl+C** (ou feche a janela, no Windows).
 
-Opções: `instalar.sh --sim` (sem perguntas), `--sem-chave`, `--sem-compilar`;
-`iniciar.sh --porta 9090`, `--sem-navegador`. No Windows: `instalar.bat -Sim`, `iniciar.bat -Porta 9090 -SemNavegador`.
+Opções: `instalar.sh --sim` (sem perguntas), `--ollama` (troca para o Ollama um `.env` que usava outro provedor),
+`--sem-ia`, `--sem-compilar`; `iniciar.sh --porta 9090`, `--sem-navegador`.
+No Windows: `instalar.bat -Sim -Ollama -SemIa -SemCompilar`, `iniciar.bat -Porta 9090 -SemNavegador`.
 
 ### Instalação manual
 
-**Requisitos:** JDK 21 e uma chave de API de um provedor de IA. Para executar testes de Python, JavaScript ou Go,
-instale também as ferramentas correspondentes (`pip install pytest coverage`, Node.js 22, Go).
+**Requisitos:** JDK 21 e o [Ollama](https://ollama.com/download) com um modelo baixado (ou uma chave de API de um
+provedor de IA em nuvem). Para executar testes de Python, JavaScript ou Go, instale também as ferramentas
+correspondentes (`pip install pytest coverage`, Node.js 22, Go).
 
 ```bash
+# IA local: baixe o modelo uma vez (o Ollama precisa estar aberto)
+ollama pull qwen2.5-coder:7b
+
 # Linux / macOS
-export IA_API_KEY="sua-chave"
 ./gradlew bootRun
 
 # Windows (PowerShell)
-$env:IA_API_KEY="sua-chave"
 .\gradlew.bat bootRun
 ```
 
@@ -133,12 +142,20 @@ O log de inicialização informa quais ferramentas foram detectadas.
 
 ### Docker
 
-A imagem já inclui Python/pytest, Node.js e Go e executa o código enviado com um usuário sem privilégios:
+A imagem já inclui Python/pytest, Node.js e Go e executa o código enviado com um usuário sem privilégios.
+O Ollama continua rodando fora do contêiner, no computador:
 
 ```bash
 docker build -t code-analyzer .
-docker run -p 8080:8080 -e IA_API_KEY="sua-chave" code-analyzer
+docker run -p 8080:8080 --add-host=host.docker.internal:host-gateway \
+  -e IA_PROVEDOR=ollama -e IA_BASE_URL=http://host.docker.internal:11434 code-analyzer
+
+# ou com um provedor em nuvem
+docker run -p 8080:8080 -e IA_PROVEDOR=groq -e IA_API_KEY="sua-chave" code-analyzer
 ```
+
+No Linux, o Ollama só aceita conexões do próprio computador por padrão: para o contêiner alcançá-lo, inicie-o com
+`OLLAMA_HOST=0.0.0.0 ollama serve` (ou ajuste o serviço com `systemctl edit ollama`).
 
 ---
 
@@ -149,20 +166,20 @@ ou no arquivo **`.env`** na raiz do projeto, um `NOME=valor` por linha (ele não
 ambiente têm prioridade sobre o `.env`.
 
 ```properties
-# .env
-IA_PROVEDOR=groq
-IA_API_KEY=sua-chave
-IA_MODELO=llama-3.3-70b-versatile
+# .env criado pelo instalador
+IA_PROVEDOR=ollama
+IA_MODELO=qwen2.5-coder:7b
 ```
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `IA_API_KEY` | — | Chave do provedor de IA (também aceita `GROQ_API_KEY` ou `OPENAI_API_KEY`) |
-| `IA_PROVEDOR` | `groq` | `groq`, `openai`, `gemini`, `openrouter` ou `ollama` |
-| `IA_MODELO` | padrão do provedor | Ex.: `llama-3.3-70b-versatile`, `gpt-4.1-mini`, `gemini-2.5-flash` |
-| `IA_BASE_URL` | do provedor | Endereço de qualquer API compatível com `/chat/completions` da OpenAI |
+| `IA_PROVEDOR` | automático | `ollama`, `groq`, `openai`, `gemini` ou `openrouter`. Se vazio: `ollama`, ou `groq` quando há uma chave de API (como nas versões anteriores), ou um serviço próprio quando há `IA_BASE_URL` |
+| `IA_MODELO` | padrão do provedor | Ollama: `qwen2.5-coder:7b`; Groq: `llama-3.3-70b-versatile`. Ex.: `qwen2.5-coder:14b`, `gpt-4.1-mini`, `gemini-2.5-flash` |
+| `IA_API_KEY` | — | Chave dos provedores em nuvem (também aceita `GROQ_API_KEY` ou `OPENAI_API_KEY`); o Ollama não usa |
+| `IA_BASE_URL` | do provedor | Endereço do Ollama (padrão `http://localhost:11434`) ou de qualquer API compatível com `/chat/completions` da OpenAI |
+| `IA_CONTEXTO` | `16384` | Janela de contexto do Ollama, em *tokens*: aumente para projetos grandes (usa mais memória) |
 | `IA_TEMPERATURA` | `0.2` | Criatividade do modelo |
-| `IA_TIMEOUT` | `120s` | Tempo limite de cada chamada à IA |
+| `IA_TIMEOUT` | `300s` | Tempo limite de cada chamada à IA (modelos locais sem placa de vídeo são mais lentos) |
 | `IA_GERAR_EXPLICACOES` | `true` | Gera a explicação dos testes ao final |
 | `EXECUCAO_HABILITADA` | `true` | Executa os testes gerados (desative em servidores públicos sem isolamento) |
 | `EXECUCAO_MAX_TENTATIVAS` | `3` | Execuções por arquivo (1 inicial + correções da IA) |
@@ -175,11 +192,42 @@ IA_MODELO=llama-3.3-70b-versatile
 | `DIRETORIO_TRABALHO` | pasta temporária | Onde os testes são executados (cada execução é apagada ao final) |
 | `PORT` | `8080` | Porta HTTP |
 
-Exemplo com um modelo local, sem chave (Ollama):
+Para voltar a usar a Groq (ou outro provedor em nuvem), troque o `.env` por:
+
+```properties
+IA_PROVEDOR=groq
+IA_API_KEY=sua-chave
+```
+
+---
+
+## 🏠 IA local com o Ollama
+
+Por padrão, o Code Analyzer usa o [Ollama](https://ollama.com), que roda modelos de IA **no próprio
+computador**: é gratuito, não precisa de chave nem de conta, não tem limite de requisições e o código analisado
+**não sai da máquina**. O modelo padrão é o **Qwen2.5-Coder**, treinado para programação. O instalador escolhe
+o tamanho pela memória RAM:
+
+| Memória RAM | Modelo | Download | Observação |
+|---|---|---|---|
+| menos de 8 GB | `qwen2.5-coder:3b` | ~1,9 GB | funciona, mas os testes gerados falham com mais frequência |
+| 8 a 23 GB | `qwen2.5-coder:7b` | ~4,7 GB | bom equilíbrio (padrão) |
+| 24 GB ou mais | `qwen2.5-coder:14b` | ~9 GB | testes melhores, respostas mais lentas |
+
+Para trocar de modelo, baixe-o e altere o `.env`:
 
 ```bash
-IA_PROVEDOR=ollama IA_MODELO=qwen2.5-coder ./gradlew bootRun
+ollama pull qwen2.5-coder:14b
+# .env → IA_MODELO=qwen2.5-coder:14b
 ```
+
+**Desempenho:** com placa de vídeo (NVIDIA, AMD ou Apple Silicon) cada etapa leva segundos; só com o processador,
+pode levar alguns minutos por arquivo. Por isso o tempo limite padrão é de 5 minutos (`IA_TIMEOUT`). A primeira
+chamada após abrir o Ollama também demora um pouco, porque o modelo é carregado na memória (ele fica carregado
+por 30 minutos depois do último uso).
+
+Se o Ollama estiver fechado ou o modelo não tiver sido baixado, a página inicial mostra um aviso com o comando
+para resolver, e o aviso some sozinho assim que o problema é corrigido.
 
 ---
 
@@ -228,7 +276,7 @@ O id identifica o teste na ferramenta de cada linguagem: `Classe#metodo()` no JU
 - **Java 21**, **Spring Boot 3.5**, **Gradle**
 - **JUnit 5**, **Mockito** e **JaCoCo** (empacotados na aplicação para executar os testes Java gerados)
 - **pytest/coverage.py**, **node:test** e **go test** para as demais linguagens
-- Provedores de IA compatíveis com a API OpenAI (**Groq** por padrão)
+- **Ollama** (IA local, padrão) e provedores compatíveis com a API da OpenAI (Groq, OpenAI, Gemini, OpenRouter)
 - Interface em HTML, CSS e JavaScript puros (sem dependências externas; funciona offline e no modo escuro)
 - **GitHub Actions** para integração contínua
 
@@ -242,14 +290,14 @@ app/src/main/java/br/ufsm/codeanalyzer
 │                 fila de análises, prompts e relatório
 ├── entrada/      leitura e validação do código enviado (texto, arquivo, .zip)
 ├── execucao/     executores de teste por linguagem, cobertura e processos com tempo limite
-├── ia/           cliente HTTP para provedores compatíveis com a API OpenAI
+├── ia/           cliente HTTP da IA (API nativa do Ollama e API compatível com a OpenAI)
 ├── linguagem/    linguagens suportadas e convenções de nomes de testes
 ├── web/          API REST, eventos em tempo real (SSE) e tratamento de erros
 └── config/       configurações (application.yml)
 app/src/main/resources/static   interface web (index.html, app.js, estilo.css)
 app/src/test/java               testes unitários e de integração
-instalar.sh / instalar.bat      instalador das ferramentas (JDK, Python, Node.js, Go) e compilação
-iniciar.sh / iniciar.bat        inicializador do servidor
+instalar.sh / instalar.bat      instalador das ferramentas (JDK, Python, Node.js, Go, Ollama) e compilação
+iniciar.sh / iniciar.bat        inicializador do servidor (abre o Ollama, se preciso)
 scripts/                        implementação dos scripts (bash e PowerShell)
 ```
 
@@ -274,7 +322,7 @@ A ferramenta **compila e executa o código enviado pelos usuários**. Medidas ad
 
 - cada execução roda em um processo separado, em uma pasta temporária exclusiva, apagada ao final;
 - tempo limite de execução e saída limitada; a entrada padrão é fechada (programas que leem o teclado não travam);
-- o processo **não herda as variáveis de ambiente do servidor** (a chave da IA não é repassada ao código executado);
+- o processo **não herda as variáveis de ambiente do servidor** (uma chave de IA em nuvem não é repassada ao código executado);
 - downloads de dependências ficam desabilitados (Go) e não há instalação de pacotes;
 - uploads são validados: tamanho, quantidade de arquivos, total descompactado, caminhos e arquivos binários.
 
@@ -290,7 +338,8 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 - Código que depende de bibliotecas externas (Spring, Lombok, pacotes npm/pip, módulos Go) não compila
   isoladamente; nesse caso os testes são gerados e explicados, e a execução é marcada como
   “código não compila isoladamente”.
-- A qualidade dos testes depende do modelo de IA escolhido.
+- A qualidade dos testes depende do modelo de IA escolhido. Modelos locais pequenos erram mais que os grandes
+  modelos em nuvem; o auto-healing compensa parte disso, mas alguns testes podem terminar sem passar.
 - Na aba **Executar testes**, subtestes (`t.Run` em Go, `t.test` no `node:test`) e invocações de testes
   parametrizados do JUnit são selecionados junto com o teste que os contém. No `node:test`, selecionar um teste
   também executa outros com exatamente o mesmo nome em outros `describe`.
@@ -302,6 +351,10 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 
 ## 🗒️ Histórico
 
+- **v2.3** — a IA padrão passa a ser o **Ollama**, local e gratuito, sem chave de API (API nativa, com janela de
+  contexto configurável); o instalador instala o Ollama e baixa o modelo adequado à memória do computador; o
+  inicializador abre o Ollama quando preciso; a interface avisa se o Ollama está fechado ou o modelo não foi
+  baixado. A Groq e os demais provedores continuam disponíveis.
 - **v2.2** — aba **Executar testes** (todos ou apenas os selecionados, com resultado, duração e mensagem de cada
   teste, nas quatro linguagens); executáveis de **instalação** e **inicialização** para Windows, Linux e macOS;
   configuração pelo arquivo `.env`; lista de casos de teste no relatório.

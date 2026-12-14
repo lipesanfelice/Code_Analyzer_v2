@@ -81,6 +81,7 @@ class AnaliseApiTest {
         ia.erro = null;
         ia.configurada = true;
         ia.atrasoMs = 0;
+        ia.problema = null;
         ia.codigos.add(TESTE);
     }
 
@@ -165,6 +166,17 @@ class AnaliseApiTest {
                         .content("{\"codigo\":\"class A {}\",\"linguagem\":\"java\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("IA_API_KEY")));
+    }
+
+    @Test
+    void recusaQuandoOOllamaNaoEstaDisponivel() throws Exception {
+        ia.problema = "Não foi possível conectar ao Ollama. Rode: ollama serve";
+        mvc.perform(get("/api/info"))
+                .andExpect(jsonPath("$.ia.problema").value(ia.problema));
+        mvc.perform(post("/api/analises").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"class A {}\",\"linguagem\":\"java\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.detail").value(ia.problema));
     }
 
     @Test

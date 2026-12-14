@@ -3,16 +3,17 @@
 #  Code Analyzer — inicializador para Linux e macOS
 #
 #  Coloca no PATH as ferramentas instaladas pelo instalar.sh (JDK, Python com
-#  pytest/coverage, Node.js e Go), confere o que está disponível, recompila o
-#  programa se o código mudou, inicia o servidor e abre o navegador.
-#  Para encerrar, pressione Ctrl+C.
+#  pytest/coverage, Node.js e Go), confere o que está disponível, abre o Ollama
+#  (a IA local) se ele ainda não estiver rodando, recompila o programa se o
+#  código mudou, inicia o servidor e abre o navegador.
+#  Para encerrar, pressione Ctrl+C (o Ollama aberto por este script também é fechado).
 #
 #  Uso:  ./iniciar.sh [opções]
 #        --porta N         porta HTTP (padrão: 8080, ou a variável PORT)
 #        --sem-navegador   não abre o navegador
 #    -h, --ajuda           mostra esta ajuda
 #
-#  A chave da IA e as demais configurações ficam no arquivo .env (veja o README).
+#  A IA e as demais configurações ficam no arquivo .env (veja o README).
 # =============================================================================
 set -euo pipefail
 
@@ -27,7 +28,7 @@ while [ $# -gt 0 ]; do
     --porta) PORTA="${2:?informe o número da porta}"; shift ;;
     --porta=*) PORTA="${1#*=}" ;;
     --sem-navegador) NAVEGADOR=0 ;;
-    -h|--ajuda) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--ajuda) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) erro "Opção desconhecida: $1 (use --ajuda)"; exit 2 ;;
   esac
   shift
@@ -61,9 +62,40 @@ if [ "$(versao_go)" -ge "$GO_MINIMO" ]; then
 else
   aviso "Go não encontrado: os testes Go não serão executados."
 fi
-if [ -z "${IA_API_KEY:-}${GROQ_API_KEY:-}${OPENAI_API_KEY:-}" ] \
-  && ! { [ -f "$RAIZ/.env" ] && grep -q '^\(IA_API_KEY\|GROQ_API_KEY\|OPENAI_API_KEY\)=.\+' "$RAIZ/.env"; }; then
-  aviso "Chave da IA não configurada: defina IA_API_KEY no arquivo .env (ou rode ./instalar.sh)."
+
+# ----------------------------------------------------------------- IA
+OLLAMA_PID=""
+parar_ollama() { # só o Ollama que este script abriu
+  if [ -n "$OLLAMA_PID" ]; then kill "$OLLAMA_PID" 2>/dev/null || true; OLLAMA_PID=""; fi
+}
+PROVEDOR="$(provedor_ia)"
+titulo "IA ($PROVEDOR)"
+if [ "$PROVEDOR" = ollama ]; then
+  MODELO="$(modelo_ollama)"
+  if ollama_respondendo; then
+    ok "Ollama rodando em $(url_ollama)"
+  elif ! command -v ollama >/dev/null 2>&1; then
+    aviso "Ollama não instalado: o programa abre, mas não gera testes. Rode ./instalar.sh (ou veja https://ollama.com)."
+  else
+    trap parar_ollama EXIT
+    if iniciar_ollama "$FERRAMENTAS/ollama.log"; then
+      ok "Ollama iniciado em $(url_ollama) (será fechado junto com o Code Analyzer)"
+    else
+      parar_ollama
+      aviso "Não foi possível abrir o Ollama (veja .ferramentas/ollama.log); tente rodar \"ollama serve\" em outro terminal."
+    fi
+  fi
+  if ollama_respondendo; then
+    if modelo_baixado "$MODELO"; then
+      ok "Modelo $MODELO"
+    else
+      aviso "O modelo $MODELO não está baixado. Baixe-o com: ollama pull $MODELO"
+    fi
+  fi
+elif [ "$PROVEDOR" != personalizado ] && [ -z "$(config_ia IA_API_KEY)$(config_ia GROQ_API_KEY)$(config_ia OPENAI_API_KEY)" ]; then
+  aviso "Chave da API da IA não configurada: defina IA_API_KEY no arquivo .env (ou use o Ollama: ./instalar.sh --ollama)."
+else
+  ok "Usando o provedor $PROVEDOR (configurado no .env ou nas variáveis de ambiente)"
 fi
 
 # ----------------------------------------------------------------- compilação
@@ -110,6 +142,7 @@ encerrar() {
     kill "$PID" 2>/dev/null || true
     wait "$PID" 2>/dev/null || true
   fi
+  parar_ollama
 }
 trap encerrar INT TERM EXIT
 

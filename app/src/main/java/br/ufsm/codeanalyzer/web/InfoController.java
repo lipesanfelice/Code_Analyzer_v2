@@ -46,7 +46,8 @@ public class InfoController {
                        Limites limites, int analisesEmAndamento, List<LinguagemInfo> linguagens) {
     }
 
-    public record IaInfo(boolean configurada, String descricao) {
+    /** {@code problema}: motivo de a IA não poder ser usada agora (ex.: Ollama fechado), ou null. */
+    public record IaInfo(boolean configurada, String descricao, String problema) {
     }
 
     public record Limites(int maxArquivos, long maxBytesPorArquivo, long maxBytesUpload) {
@@ -65,7 +66,8 @@ public class InfoController {
             return new LinguagemInfo(l.id(), l.nome(), l.extensoes(), l.frameworkTeste(),
                     executor == null ? null : executor.ferramenta(), executavel);
         }).toList();
-        return new Info(versao, new IaInfo(ia.configurado(), ia.descricao()), props.execucao().habilitada(),
+        return new Info(versao, new IaInfo(ia.configurado(), ia.descricao(),
+                        ia.configurado() ? ia.problema().orElse(null) : null), props.execucao().habilitada(),
                 props.execucao().maxTentativas(),
                 new Limites(props.entrada().maxArquivos(), props.entrada().maxBytesPorArquivo(), maxUpload.toBytes()),
                 gerenciador.emAndamento(), linguagens);

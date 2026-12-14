@@ -20,6 +20,7 @@ public class IaFalsa implements ClienteIa {
     public volatile RuntimeException erro;
     public volatile boolean configurada = true;
     public volatile long atrasoMs;
+    public volatile String problema;
 
     @Override
     public synchronized String completar(String sistema, String usuario) {
@@ -53,6 +54,11 @@ public class IaFalsa implements ClienteIa {
     @Override
     public boolean configurado() {
         return configurada;
+    }
+
+    @Override
+    public java.util.Optional<String> problema() {
+        return java.util.Optional.ofNullable(problema);
     }
 
     @Override

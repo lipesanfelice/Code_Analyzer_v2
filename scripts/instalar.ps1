@@ -6,19 +6,23 @@
 #    • Python 3 + pytest + coverage.py — testes Python
 #    • Node.js 22                — testes JavaScript (node:test + cobertura)
 #    • Go                        — testes Go (go test + cobertura)
+#    • Ollama + modelo de código — a IA, rodando localmente (grátis, sem chave)
 #  e compila o programa (app\build\libs\code-analyzer.jar).
 #
 #  O que já estiver instalado na versão certa é reaproveitado. JDK, Node.js e Go
 #  são baixados para a pasta .ferramentas\ do projeto (sem precisar de
-#  administrador). O Python, se faltar, é instalado para o usuário atual.
+#  administrador). O Python e o Ollama, se faltarem, são instalados para o
+#  usuário atual.
 #
 #  Opções:  -Sim           não faz perguntas (responde "sim" a tudo)
-#           -SemChave      não pergunta a chave da API da IA
+#           -Ollama        passa a usar o Ollama mesmo que o .env tenha outro provedor
+#           -SemIa         não configura a IA (Ollama ou chave de API)
 #           -SemCompilar   não compila o programa
 # =============================================================================
 param(
     [switch]$Sim,
-    [switch]$SemChave,
+    [switch]$Ollama,
+    [Alias('SemChave')][switch]$SemIa,
     [switch]$SemCompilar
 )
 
@@ -215,34 +219,140 @@ if (-not $SemCompilar) {
     Escrever-Ok "Programa gerado em app\build\libs\code-analyzer.jar"
 }
 
-# ----------------------------------------------------------------- chave da IA
-$arqEnv = Join-Path $Raiz '.env'
-if (-not $SemChave -and -not $Sim) {
-    Escrever-Titulo "Chave da IA"
-    $temChave = $env:IA_API_KEY -or $env:GROQ_API_KEY -or
-        ((Test-Path $arqEnv) -and (Select-String -Path $arqEnv -Pattern '^IA_API_KEY=.+' -Quiet))
-    if ($temChave) {
-        Escrever-Ok "Chave da API já configurada."
-    } else {
-        Write-Host "  O Code Analyzer usa a API da Groq (gratuita) por padrão."
-        Write-Host "  Crie uma chave em https://console.groq.com/keys e cole abaixo."
-        Write-Host "  (Deixe em branco para configurar depois no arquivo .env)"
-        $segura = Read-Host "  Chave da API" -AsSecureString
-        $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($segura)
-        try { $chave = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-        if ($chave) {
-            $linhas = @(
-                '# Configuração local do Code Analyzer (não versionada). Veja o README para as opções.',
-                'IA_PROVEDOR=groq',
-                "IA_API_KEY=$($chave.Trim())")
-            [IO.File]::WriteAllLines($arqEnv, $linhas)   # UTF-8 sem BOM
-            Escrever-Ok "Chave salva em .env"
+# ----------------------------------------------------------------- IA (Ollama)
+function Instalar-Ollama {
+    if (Existe-Comando 'winget') {
+        & winget install --exact --id Ollama.Ollama --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -eq 0 -and (Encontrar-Ollama)) { return $true }
+    }
+    # Sem winget: instalador oficial do site do Ollama
+    $instalador = Join-Path ([IO.Path]::GetTempPath()) 'OllamaSetup.exe'
+    try {
+        Baixar 'https://ollama.com/download/OllamaSetup.exe' $instalador
+        $assinatura = Get-AuthenticodeSignature $instalador
+        if ($assinatura.Status -ne 'Valid' -or $assinatura.SignerCertificate.Subject -notmatch 'Ollama') {
+            throw "assinatura digital inválida no instalador do Ollama"
+        }
+        $p = Start-Process -FilePath $instalador -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES' -Wait -PassThru
+        return ($p.ExitCode -eq 0 -and (Encontrar-Ollama))
+    } catch {
+        Escrever-Erro "Falha ao instalar o Ollama: $($_.Exception.Message)"
+        return $false
+    } finally {
+        Remove-Item $instalador -ErrorAction SilentlyContinue
+    }
+}
+
+function Tamanho-Modelo([string]$Modelo) {
+    if ($Modelo -match ':3b$') { return 'cerca de 1,9 GB' }
+    if ($Modelo -match ':7b$') { return 'cerca de 4,7 GB' }
+    if ($Modelo -match ':14b$') { return 'cerca de 9 GB' }
+    return 'alguns GB'
+}
+
+# Alternativa em nuvem, oferecida quando o usuário não quer (ou não consegue) usar o Ollama
+function Pedir-Chave-Groq {
+    if ($Sim) { return $false }
+    Write-Host "  Alternativa: a API da Groq (gratuita, na nuvem). Crie uma chave em https://console.groq.com/keys"
+    Write-Host "  e cole abaixo, ou deixe em branco para configurar depois."
+    $segura = Read-Host "  Chave da API da Groq" -AsSecureString
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($segura)
+    try { $chave = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+    if (-not $chave) { return $false }
+    Definir-Env 'IA_PROVEDOR' 'groq'
+    Definir-Env 'IA_API_KEY' $chave.Trim()
+    Remover-Env 'IA_MODELO'      # o modelo e o endereço do Ollama não valem para a Groq
+    Remover-Env 'IA_BASE_URL'
+    Escrever-Ok "Groq configurada: chave salva em .env"
+    return $true
+}
+
+function Sem-Ia {
+    if (Pedir-Chave-Groq) { return }
+    Escrever-Aviso "Sem IA: o programa abre, mas só gera testes depois que o Ollama estiver instalado"
+    Escrever-Aviso "(rode instalar.bat de novo) ou que uma chave de API for configurada no .env."
+}
+
+function Configurar-Ia {
+    Escrever-Titulo "IA"
+    $provedor = Provedor-Ia
+    if ($Ollama -and $provedor -ne 'ollama') {
+        Definir-Env 'IA_PROVEDOR' 'ollama'
+        Remover-Env 'IA_MODELO'      # eram do provedor anterior
+        Remover-Env 'IA_BASE_URL'
+        $provedor = Provedor-Ia
+        if ($provedor -ne 'ollama') { Escrever-Aviso "A variável de ambiente IA_PROVEDOR=$provedor tem prioridade sobre o .env." }
+    }
+    if ($provedor -ne 'ollama') {
+        Escrever-Ok "IA configurada: $provedor. Para usar a IA local (Ollama), rode: instalar.bat -Ollama"
+        return
+    }
+
+    Write-Host "  A IA roda no seu computador com o Ollama: gratuita, sem chave de API e sem enviar o código para fora."
+    $exe = Encontrar-Ollama
+    if (-not $exe -and -not (Ollama-Respondendo)) {
+        Escrever-Aviso "Ollama não encontrado."
+        if ((Confirmar "Instalar o Ollama (https://ollama.com)?") -and (Instalar-Ollama)) {
+            $exe = Encontrar-Ollama
+            Escrever-Ok "Ollama instalado."
         } else {
-            Escrever-Aviso "Sem chave: o programa abre, mas não gera testes até você configurar IA_API_KEY no arquivo .env."
+            Escrever-Aviso "Ollama não instalado."
+            Sem-Ia
+            return
+        }
+    }
+
+    $temporario = $null
+    try {
+        if (-not (Ollama-Respondendo)) {
+            # O aplicativo do Ollama costuma abrir sozinho após a instalação; espera um pouco por ele
+            for ($i = 0; $i -lt 10 -and -not (Ollama-Respondendo); $i++) { Start-Sleep -Seconds 1 }
+        }
+        if (-not (Ollama-Respondendo)) {
+            $temporario = Iniciar-Ollama $exe
+            if (-not $temporario) {
+                Escrever-Erro "O Ollama não respondeu em $(Url-Ollama) (veja .ferramentas\ollama-erros.log)."
+                Sem-Ia
+                return
+            }
+            Escrever-Ok "Servidor do Ollama aberto temporariamente para baixar o modelo."
+        }
+        Escrever-Ok "Ollama respondendo em $(Url-Ollama)"
+
+        $modelo = Config-Ia 'IA_MODELO'
+        if (-not $modelo) {
+            $memoria = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+            if ($memoria -ge 24) { $modelo = 'qwen2.5-coder:14b' }
+            elseif ($memoria -ge 8) { $modelo = 'qwen2.5-coder:7b' }
+            else { $modelo = 'qwen2.5-coder:3b' }
+            Write-Host "  Memória RAM: $memoria GB -> modelo escolhido: $modelo (dá para trocar em IA_MODELO no .env)"
+        }
+
+        if (Modelo-Baixado $modelo) {
+            Escrever-Ok "Modelo $modelo já baixado."
+        } elseif (-not $exe) {
+            Escrever-Aviso "Baixe o modelo no computador do Ollama com: ollama pull $modelo"
+        } elseif (Confirmar "Baixar o modelo $modelo ($(Tamanho-Modelo $modelo); só na primeira vez)?") {
+            $env:OLLAMA_HOST = Url-Ollama
+            & $exe pull $modelo
+            if ($LASTEXITCODE -eq 0) { Escrever-Ok "Modelo $modelo baixado." }
+            else { Escrever-Aviso "Não foi possível baixar o modelo agora. Tente depois com: ollama pull $modelo" }
+        } else {
+            Escrever-Aviso "Sem o modelo a IA não responde. Baixe-o depois com: ollama pull $modelo"
+        }
+
+        Definir-Env 'IA_PROVEDOR' 'ollama'
+        Definir-Env 'IA_MODELO' $modelo
+        Escrever-Ok "Configuração salva em .env (IA_PROVEDOR=ollama, IA_MODELO=$modelo)."
+    } finally {
+        if ($temporario -and -not $temporario.HasExited) {
+            Stop-Process -Id $temporario.Id -Force -ErrorAction SilentlyContinue
         }
     }
 }
+
+if (-not $SemIa) { Configurar-Ia }
 
 # ----------------------------------------------------------------- resumo
 Escrever-Titulo "Resumo"
@@ -255,5 +365,10 @@ if (Existe-Comando 'node') { $tNode = (Executar 'node' @('--version')).Texto } e
 Write-Host ("  {0,-10} {1}" -f 'Node.js', $tNode)
 if (Existe-Comando 'go') { $tGo = (Executar 'go' @('env', 'GOVERSION')).Texto } else { $tGo = 'não instalado (testes Go não serão executados)' }
 Write-Host ("  {0,-10} {1}" -f 'Go', $tGo)
+if ((Provedor-Ia) -eq 'ollama') {
+    if (-not (Encontrar-Ollama) -and -not (Ollama-Respondendo)) { $tIa = 'Ollama não instalado (o programa não gera testes até configurar a IA)' }
+    else { $tIa = "Ollama, modelo $(Modelo-Ollama)" }
+} else { $tIa = Provedor-Ia }
+Write-Host ("  {0,-10} {1}" -f 'IA', $tIa)
 Write-Host ""
 Escrever-Ok "Instalação concluída. Para abrir o programa, execute iniciar.bat"

@@ -118,3 +118,97 @@ function Python-Com-Pytest {
     if (-not $py) { return $false }
     return (Executar $py @('-c', 'import pytest, coverage')).Codigo -eq 0
 }
+
+# ----------------------------------------------------------------- IA (Ollama)
+$ArqEnv = Join-Path $Raiz '.env'
+$ModeloOllamaPadrao = 'qwen2.5-coder:7b'
+
+# Valor de uma configuração: variável de ambiente ou, se não houver, arquivo .env
+function Config-Ia([string]$Nome) {
+    $valor = [Environment]::GetEnvironmentVariable($Nome)
+    if (-not $valor -and (Test-Path $ArqEnv)) {
+        foreach ($linha in [IO.File]::ReadAllLines($ArqEnv)) {
+            if ($linha -match "^\s*$([regex]::Escape($Nome))\s*=\s*(.*)$") { $valor = $Matches[1].Trim().Trim('"') }
+        }
+    }
+    if ($valor) { return $valor } else { return '' }
+}
+
+# Provedor de IA em uso, com a mesma regra do programa: IA_PROVEDOR; se vazio, "personalizado"
+# quando há IA_BASE_URL, "groq" quando há uma chave de API e "ollama" nos demais casos.
+function Provedor-Ia {
+    $p = (Config-Ia 'IA_PROVEDOR').ToLower()
+    if ($p) { return $p }
+    if (Config-Ia 'IA_BASE_URL') { return 'personalizado' }
+    if ((Config-Ia 'IA_API_KEY') -or (Config-Ia 'GROQ_API_KEY') -or (Config-Ia 'OPENAI_API_KEY')) { return 'groq' }
+    return 'ollama'
+}
+
+function Url-Ollama { # endereço do Ollama, sem barra nem /v1 no final
+    $u = Config-Ia 'IA_BASE_URL'
+    if (-not $u) { $u = 'http://localhost:11434' }
+    $u = $u.TrimEnd('/')
+    if ($u.EndsWith('/v1')) { $u = $u.Substring(0, $u.Length - 3) }
+    return $u.TrimEnd('/')
+}
+
+function Modelo-Ollama {
+    $m = Config-Ia 'IA_MODELO'
+    if ($m) { return $m } else { return $ModeloOllamaPadrao }
+}
+
+# Modelos baixados no Ollama, ou $null se ele não responder
+function Modelos-Ollama {
+    try {
+        $r = Invoke-RestMethod -Uri "$(Url-Ollama)/api/tags" -UseBasicParsing -TimeoutSec 3
+        return @($r.models | ForEach-Object { $_.name })
+    } catch { return $null }
+}
+
+function Ollama-Respondendo { return ($null -ne (Modelos-Ollama)) }
+
+function Modelo-Baixado([string]$Modelo) {
+    if ($Modelo -notmatch ':') { $Modelo += ':latest' }
+    return (@(Modelos-Ollama) -contains $Modelo)
+}
+
+# Caminho do ollama.exe (o instalador do Ollama põe no PATH, mas só para as próximas janelas)
+function Encontrar-Ollama {
+    $c = Get-Command ollama -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    foreach ($p in @("$env:LOCALAPPDATA\Programs\Ollama\ollama.exe", "$env:ProgramFiles\Ollama\ollama.exe")) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return $null
+}
+
+# Abre "ollama serve" escondido e espera responder (até 30 s). Devolve o processo, ou $null.
+function Iniciar-Ollama([string]$Ollama) {
+    New-Item -ItemType Directory -Path $Ferramentas -Force | Out-Null
+    try {
+        $p = Start-Process -FilePath $Ollama -ArgumentList 'serve' -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $Ferramentas 'ollama.log') -RedirectStandardError (Join-Path $Ferramentas 'ollama-erros.log')
+    } catch { return $null }
+    for ($i = 0; $i -lt 60; $i++) {
+        if (Ollama-Respondendo) { return $p }
+        if ($p.HasExited) { return $null }
+        Start-Sleep -Milliseconds 500
+    }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    return $null
+}
+
+# Grava ou substitui a linha NOME=valor no .env, mantendo as demais (UTF-8 sem BOM)
+function Definir-Env([string]$Nome, [string]$Valor) {
+    $linhas = @()
+    if (Test-Path $ArqEnv) { $linhas = @([IO.File]::ReadAllLines($ArqEnv)) }
+    else { $linhas = @('# Configuração local do Code Analyzer (não versionada). Veja o README para as opções.') }
+    $linhas = @($linhas | Where-Object { $_ -notmatch "^\s*$([regex]::Escape($Nome))\s*=" }) + "$Nome=$Valor"
+    [IO.File]::WriteAllLines($ArqEnv, [string[]]$linhas)
+}
+
+function Remover-Env([string]$Nome) {
+    if (-not (Test-Path $ArqEnv)) { return }
+    $linhas = @([IO.File]::ReadAllLines($ArqEnv) | Where-Object { $_ -notmatch "^\s*$([regex]::Escape($Nome))\s*=" })
+    [IO.File]::WriteAllLines($ArqEnv, [string[]]$linhas)
+}

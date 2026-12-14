@@ -16,7 +16,7 @@ public final class Configuracoes {
 
     public static AppProperties com(Duration timeoutExecucao, int maxTentativas) {
         return new AppProperties(
-                new AppProperties.Ia("groq", null, "chave-de-teste", null, 0.2, Duration.ofSeconds(30), 3, true),
+                new AppProperties.Ia("groq", null, "chave-de-teste", null, 0.2, Duration.ofSeconds(30), 3, true, 16384),
                 new AppProperties.Execucao(true, maxTentativas, timeoutExecucao, 20_000),
                 new AppProperties.Entrada(15, 200_000, 20_000_000),
                 new AppProperties.Jobs(null, Duration.ofHours(2), 2, 20));

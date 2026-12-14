@@ -5,7 +5,8 @@ import java.util.Optional;
 
 /**
  * Provedores pré-configurados. Todos expõem uma API compatível com o endpoint
- * {@code /chat/completions} da OpenAI.
+ * {@code /chat/completions} da OpenAI; com o Ollama é usada a API nativa ({@code /api/chat}),
+ * que permite definir o tamanho da janela de contexto.
  */
 public enum ProvedorIa {
 
@@ -13,7 +14,8 @@ public enum ProvedorIa {
     OPENAI("https://api.openai.com/v1", "gpt-4.1-mini", true),
     GEMINI("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", true),
     OPENROUTER("https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct", true),
-    OLLAMA("http://localhost:11434/v1", "llama3.1", false);
+    /** Local e gratuito. Modelo padrão: qwen2.5-coder:7b (cerca de 4,7 GB; requer 8 GB de RAM). */
+    OLLAMA("http://localhost:11434", "qwen2.5-coder:7b", false);
 
     private final String baseUrl;
     private final String modeloPadrao;

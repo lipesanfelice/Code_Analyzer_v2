@@ -73,3 +73,90 @@ python_com_pytest() {
   py="$(comando_python)"
   [ -n "$py" ] && "$py" -c "import pytest, coverage" >/dev/null 2>&1
 }
+
+# ----------------------------------------------------------------- IA (Ollama)
+ARQ_ENV="$RAIZ/.env"
+MODELO_OLLAMA_PADRAO="qwen2.5-coder:7b"
+
+# config_ia <NOME>: valor de uma configuração (variável de ambiente ou, se não houver, arquivo .env)
+config_ia() {
+  local valor="${!1:-}"
+  if [ -z "$valor" ] && [ -f "$ARQ_ENV" ]; then
+    valor="$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ARQ_ENV" | tail -1 | tr -d '\r')"
+    valor="${valor%\"}"; valor="${valor#\"}"
+  fi
+  printf '%s' "$valor"
+}
+
+# Provedor de IA em uso, com a mesma regra do programa: IA_PROVEDOR; se vazio, "personalizado"
+# quando há IA_BASE_URL, "groq" quando há uma chave de API e "ollama" nos demais casos.
+provedor_ia() {
+  local p
+  p="$(config_ia IA_PROVEDOR | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$p" ]; then echo "$p"
+  elif [ -n "$(config_ia IA_BASE_URL)" ]; then echo personalizado
+  elif [ -n "$(config_ia IA_API_KEY)$(config_ia GROQ_API_KEY)$(config_ia OPENAI_API_KEY)" ]; then echo groq
+  else echo ollama; fi
+}
+
+url_ollama() { # endereço do Ollama, sem barra nem /v1 no final
+  local u
+  u="$(config_ia IA_BASE_URL)"
+  u="${u:-http://localhost:11434}"
+  u="${u%/}"; u="${u%/v1}"
+  echo "${u%/}"
+}
+
+modelo_ollama() {
+  local m
+  m="$(config_ia IA_MODELO)"
+  echo "${m:-$MODELO_OLLAMA_PADRAO}"
+}
+
+ollama_respondendo() {
+  curl -fsS -m 3 -o /dev/null "$(url_ollama)/api/tags" 2>/dev/null
+}
+
+# modelo_baixado <modelo>: o modelo aparece na lista do Ollama? ("nome" equivale a "nome:latest")
+modelo_baixado() {
+  local m="$1" lista
+  [ "${m#*:}" = "$m" ] && m="$m:latest"
+  lista="$(curl -fsS -m 5 "$(url_ollama)/api/tags" 2>/dev/null)" || return 1
+  printf '%s' "$lista" | grep -Fq "\"name\":\"$m\""
+}
+
+# iniciar_ollama <arquivo de log>: abre "ollama serve" em segundo plano e espera responder (até 30 s).
+# Define OLLAMA_PID com o processo iniciado.
+iniciar_ollama() {
+  OLLAMA_PID=""
+  command -v ollama >/dev/null 2>&1 || return 1
+  mkdir -p "$(dirname "$1")"
+  nohup ollama serve >"$1" 2>&1 &
+  OLLAMA_PID=$!
+  local i
+  for i in $(seq 1 60); do
+    ollama_respondendo && return 0
+    kill -0 "$OLLAMA_PID" 2>/dev/null || { OLLAMA_PID=""; return 1; }
+    sleep 0.5
+  done
+  return 1
+}
+
+# definir_env <NOME> <valor>: grava ou substitui a linha NOME=valor no .env, mantendo as demais
+definir_env() ( # subshell: o umask vale só aqui
+  umask 077
+  [ -f "$ARQ_ENV" ] || echo "# Configuração local do Code Analyzer (não versionada). Veja o README para as opções." > "$ARQ_ENV"
+  tmp="$(mktemp "$ARQ_ENV.XXXXXX")"
+  grep -v "^[[:space:]]*$1[[:space:]]*=" "$ARQ_ENV" > "$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  mv "$tmp" "$ARQ_ENV"
+)
+
+# remover_env <NOME>: apaga a linha NOME=... do .env, se existir
+remover_env() {
+  [ -f "$ARQ_ENV" ] || return 0
+  local tmp
+  tmp="$(mktemp "$ARQ_ENV.XXXXXX")"
+  grep -v "^[[:space:]]*$1[[:space:]]*=" "$ARQ_ENV" > "$tmp" || true
+  mv "$tmp" "$ARQ_ENV"
+}
