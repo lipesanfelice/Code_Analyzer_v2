@@ -43,6 +43,18 @@ jobs:
           go-version: 'stable'
           cache: false
 
+      - name: Verificar os scripts de instalação e inicialização
+        run: |
+          shellcheck -x instalar.sh iniciar.sh scripts/ambiente.sh
+          pwsh -NoProfile -Command '
+            $falhou = $false
+            foreach ($f in Get-ChildItem scripts/*.ps1) {
+              $erros = $null
+              [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$erros) | Out-Null
+              foreach ($e in $erros) { Write-Host "$($f.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $falhou = $true }
+            }
+            if ($falhou) { exit 1 }'
+
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
 

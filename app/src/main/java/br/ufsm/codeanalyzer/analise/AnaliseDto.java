@@ -1,5 +1,6 @@
 package br.ufsm.codeanalyzer.analise;
 
+import br.ufsm.codeanalyzer.execucao.CasoTeste;
 import br.ufsm.codeanalyzer.execucao.Cobertura;
 import br.ufsm.codeanalyzer.execucao.Situacao;
 
@@ -18,6 +19,7 @@ public record AnaliseDto(
         Instant concluidaEm,
         String erro,
         List<String> ignorados,
+        boolean executandoTestes,
         List<Arquivo> arquivos) {
 
     public record Arquivo(
@@ -33,6 +35,7 @@ public record AnaliseDto(
             String explicacao,
             String ferramenta,
             Execucao execucao,
+            ExecucaoManual execucaoManual,
             List<Tentativa> tentativas,
             String erro) {
     }
@@ -43,6 +46,14 @@ public record AnaliseDto(
             String saida,
             Integer testesExecutados,
             Integer testesFalharam,
-            Cobertura cobertura) {
+            Cobertura cobertura,
+            List<CasoTeste> casos) {
+    }
+
+    /** Última execução disparada pelo usuário na aba "Executar testes". */
+    public record ExecucaoManual(
+            Instant executadaEm,
+            List<String> selecao,
+            Execucao resultado) {
     }
 }

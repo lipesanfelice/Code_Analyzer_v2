@@ -5,9 +5,12 @@ import br.ufsm.codeanalyzer.entrada.ArquivoFonte;
 import br.ufsm.codeanalyzer.entrada.EntradaProjeto;
 import br.ufsm.codeanalyzer.linguagem.ConvencoesTeste;
 import br.ufsm.codeanalyzer.linguagem.Linguagem;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,12 +34,16 @@ public class ExecutorJavaScript implements ExecutorTestes {
     private static final Pattern TOTAL = Pattern.compile("(?m)^# (tests|pass|fail|cancelled|skipped|todo) (\\d+)");
     private static final Pattern VERSAO = Pattern.compile("v(\\d+)\\.");
 
+    private static final String REPORTER = ".code-analyzer-reporter.mjs";
+
     private final AppProperties.Execucao config;
+    private final ObjectMapper json;
     /** Versão principal do Node.js (0 se não instalado). */
     private final Deteccao<Integer> versaoNode;
 
-    public ExecutorJavaScript(AppProperties props) {
+    public ExecutorJavaScript(AppProperties props, ObjectMapper json) {
         this.config = props.execucao();
+        this.json = json;
         this.versaoNode = new Deteccao<>(ExecutorJavaScript::detectarVersao);
     }
 
@@ -77,7 +84,8 @@ public class ExecutorJavaScript implements ExecutorTestes {
     }
 
     @Override
-    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste) {
+    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste,
+                                      List<String> selecao) {
         if (!disponivel()) {
             return ResultadoExecucao.naoExecutado("Node.js 18 ou superior não está instalado neste servidor.");
         }
@@ -98,7 +106,19 @@ public class ExecutorJavaScript implements ExecutorTestes {
             }
 
             Path lcov = diretorio.resolve("lcov.info");
+            Path arquivoCasos = diretorio.resolve("casos.jsonl");
+            try (InputStream in = ExecutorJavaScript.class.getResourceAsStream("/executores/reporter-casos.mjs")) {
+                if (in != null) {
+                    Files.copy(in, diretorio.resolve(REPORTER));
+                }
+            }
             List<String> comando = new ArrayList<>(List.of("node", "--test", "--test-reporter=tap", "--test-reporter-destination=stdout"));
+            if (Files.isRegularFile(diretorio.resolve(REPORTER))) {
+                comando.addAll(List.of("--test-reporter=./" + REPORTER, "--test-reporter-destination=" + arquivoCasos));
+            }
+            if (!selecao.isEmpty()) {
+                comando.add("--test-name-pattern=" + padraoNomes(selecao));
+            }
             if (medeCobertura()) {
                 comando.addAll(List.of("--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=" + lcov));
             }
@@ -129,7 +149,13 @@ public class ExecutorJavaScript implements ExecutorTestes {
             } else {
                 situacao = Situacao.REPROVADO;
             }
-            return new ResultadoExecucao(situacao, saida.texto(), executados, falhas, cobertura);
+            List<CasoTeste> casos = Files.isRegularFile(arquivoCasos)
+                    ? casos(Files.readString(arquivoCasos, StandardCharsets.UTF_8), json) : List.of();
+            String texto = saida.texto();
+            if (!selecao.isEmpty() && executados != null && executados == 0) {
+                texto = "Nenhum dos testes selecionados foi encontrado.\n" + texto;
+            }
+            return new ResultadoExecucao(situacao, texto, executados, falhas, cobertura, casos);
         } catch (IOException e) {
             return ResultadoExecucao.naoExecutado("Falha ao preparar a execução: " + e.getMessage());
         }
@@ -142,6 +168,74 @@ public class ExecutorJavaScript implements ExecutorTestes {
             return false; // a extensão já define o sistema de módulos
         }
         return ESM.matcher(alvo.conteudo()).find();
+    }
+
+    /**
+     * Padrão para {@code --test-name-pattern}. O Node compara o padrão com o nome completo do teste
+     * (nomes dos {@code describe} e do teste separados por espaço), que é o id dos casos.
+     */
+    static String padraoNomes(List<String> ids) {
+        StringBuilder sb = new StringBuilder("^(?:");
+        for (int i = 0; i < ids.size(); i++) {
+            sb.append(i == 0 ? "" : "|").append(ids.get(i).replaceAll("[\\\\^$.|?*+()\\[\\]{}/-]", "\\\\$0"));
+        }
+        return sb.append(")$").toString();
+    }
+
+    /**
+     * Lê os registros do reporter {@code reporter-casos.mjs}. Viram casos os testes sem subtestes
+     * (e os que falharam por conta própria). Subtestes criados com {@code t.test} só podem ser
+     * selecionados pelo teste que os contém, então o id é o caminho até o primeiro teste que não é
+     * um {@code describe}.
+     */
+    static List<CasoTeste> casos(String jsonl, ObjectMapper json) {
+        record Registro(List<String> caminho, boolean suite, boolean folha, boolean falhou, boolean pulado,
+                        String motivo, Double duracao, String mensagem) {
+        }
+        List<Registro> registros = new ArrayList<>();
+        Set<List<String>> suites = new java.util.HashSet<>();
+        for (String linha : jsonl.split("\n")) {
+            if (linha.isBlank()) {
+                continue;
+            }
+            try {
+                JsonNode n = json.readTree(linha);
+                List<String> caminho = new ArrayList<>();
+                n.path("caminho").forEach(p -> caminho.add(p.asText()));
+                if (caminho.isEmpty()) {
+                    continue;
+                }
+                boolean suite = "suite".equals(n.path("tipo").asText());
+                if (suite) {
+                    suites.add(caminho);
+                }
+                registros.add(new Registro(caminho, suite, n.path("folha").asBoolean(true), n.path("falhou").asBoolean(),
+                        n.path("pulado").asBoolean(), texto(n.path("motivo")),
+                        n.path("duracaoMs").isNumber() ? n.path("duracaoMs").asDouble() : null, texto(n.path("mensagem"))));
+            } catch (IOException e) {
+                // linha truncada: ignora
+            }
+        }
+        List<CasoTeste> r = new ArrayList<>();
+        for (Registro reg : registros) {
+            if (reg.suite() || !(reg.folha() || reg.falhou())) {
+                continue;
+            }
+            int fimId = 1;
+            while (fimId < reg.caminho().size() && suites.contains(reg.caminho().subList(0, fimId))) {
+                fimId++;
+            }
+            List<String> grupo = reg.caminho().subList(0, reg.caminho().size() - 1);
+            CasoTeste.Status status = reg.falhou() ? CasoTeste.Status.FALHOU
+                    : reg.pulado() ? CasoTeste.Status.IGNORADO : CasoTeste.Status.PASSOU;
+            r.add(new CasoTeste(String.join(" ", reg.caminho().subList(0, fimId)), reg.caminho().getLast(),
+                    String.join(" › ", grupo), status, reg.duracao(), reg.falhou() ? reg.mensagem() : reg.motivo()));
+        }
+        return r;
+    }
+
+    private static String texto(JsonNode n) {
+        return n.isTextual() ? n.asText() : null;
     }
 
     static Map<String, Integer> totais(String tap) {

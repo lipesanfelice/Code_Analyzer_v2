@@ -6,6 +6,7 @@
  * Rotas (no hash da URL, para que a página possa ser recarregada ou compartilhada):
  *   #/                 → formulário de envio
  *   #/analise/<id>     → progresso em tempo real e resultados
+ *   #/analise/<id>/executar → aba "Executar testes" (todos ou apenas os selecionados)
  */
 
 const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
@@ -21,6 +22,19 @@ const estado = {
   assinaturas: new Map(),   // índice do arquivo → assinatura do último render
   abertos: new Set(),       // arquivos expandidos
   abaArquivo: new Map(),    // índice do arquivo → aba ativa
+  vista: 'resultados',      // 'resultados' | 'executar'
+  selecao: new Map(),       // índice do arquivo → Set de ids de testes marcados
+  filtroTestes: '',
+  somenteFalhas: false,
+  executando: false,
+  assinaturaExecucao: null,
+};
+
+const ROTULOS_CASO = {
+  PASSOU: ['✓', 'passou'],
+  FALHOU: ['✗', 'falhou'],
+  ERRO: ['!', 'erro'],
+  IGNORADO: ['–', 'ignorado'],
 };
 
 const ROTULOS_SITUACAO = {
@@ -485,7 +499,11 @@ async function abrirAnalise(id) {
     estado.assinaturas.clear();
     estado.abertos.clear();
     estado.abaArquivo.clear();
+    estado.selecao.clear();
+    estado.assinaturaExecucao = null;
     $('#arquivos').innerHTML = '';
+    $('#execucao-arquivos').innerHTML = '';
+    $('#execucao-erro').hidden = true;
     $('#registro').innerHTML = '';
     if (!estado.analise || estado.analise.id !== id) estado.analise = null;
   }
@@ -614,6 +632,8 @@ function renderizarAnalise(a) {
   ignorados.hidden = !a.ignorados.length;
   $('summary', ignorados).textContent = `${a.ignorados.length} arquivo(s) ignorado(s)`;
   $('ul', ignorados).innerHTML = a.ignorados.map(i => `<li>${esc(i)}</li>`).join('');
+
+  if (estado.vista === 'executar') renderizarExecucao(a);
 }
 
 function renderizarResumo(a, terminal) {
@@ -788,7 +808,313 @@ function painelExecucao(painel, arq) {
     }).join('')}</ol>
     <p class="discreto pequeno">Quando uma tentativa falha, a saída do terminal é enviada à IA para corrigir o teste. A melhor versão é mantida.</p>`
     : `<pre class="saida">${esc(e.saida)}</pre>`;
-  painel.innerHTML = `<p><span class="selo ${classe}">${esc(rotulo)}</span> ${esc(e.resumo)}</p>${tentativas}`;
+  const casos = e.casos?.length ? `<h3>Casos de teste</h3>${tabelaCasos(e.casos.map(c => ({ ...c, rodada: 'analise' })), null)}` : '';
+  painel.innerHTML = `<p><span class="selo ${classe}">${esc(rotulo)}</span> ${esc(e.resumo)}</p>${casos}${tentativas}`;
+}
+
+// ------------------------------------------------------------------ aba "Executar testes"
+
+function formatarDuracao(ms) {
+  if (ms === null || ms === undefined) return '—';
+  if (ms < 1) return '< 1 ms';
+  if (ms < 1000) return Math.round(ms) + ' ms';
+  return (ms / 1000).toFixed(2).replace('.', ',') + ' s';
+}
+
+const chaveCaso = c => `${c.id}\u0000${c.grupo}\u0000${c.nome}`;
+
+/**
+ * Linhas exibidas para um arquivo: a lista completa de testes (da análise ou da última execução
+ * completa) com o resultado mais recente de cada um. Testes fora da última rodada ficam "pendentes".
+ */
+function casosDoArquivo(arq) {
+  const base = arq.execucao?.casos || [];
+  const manual = arq.execucaoManual;
+  if (!manual) return base.map(c => ({ ...c, rodada: 'analise' }));
+  const executados = manual.resultado?.casos || [];
+  const porChave = new Map(executados.map(c => [chaveCaso(c), c]));
+  const linhas = base.map(c => porChave.has(chaveCaso(c))
+    ? { ...porChave.get(chaveCaso(c)), rodada: 'manual' } : { ...c, rodada: 'fora' });
+  const conhecidas = new Set(base.map(chaveCaso));
+  executados.forEach(c => { if (!conhecidas.has(chaveCaso(c))) linhas.push({ ...c, rodada: 'manual' }); });
+  return linhas;
+}
+
+function arquivoExecutavel(arq) {
+  return Boolean(arq.codigoTeste && arq.execucao && arq.execucao.situacao !== 'NAO_EXECUTADO');
+}
+
+/** Tabela de casos; com {@code indice} as linhas ganham caixas de seleção. */
+function tabelaCasos(casos, indice) {
+  const selecionavel = indice !== null && indice !== undefined;
+  const marcados = selecionavel ? (estado.selecao.get(indice) || new Set()) : new Set();
+  const linhas = casos.map(c => {
+    const fora = c.rodada === 'fora';
+    const [icone, classe] = fora ? ['•', 'pendente'] : (ROTULOS_CASO[c.status] || ['?', '']);
+    const titulo = fora ? 'Não executado na última rodada' : classe;
+    const grupo = c.grupo ? `<span class="grupo">${esc(c.grupo)} › </span>` : '';
+    const mensagem = c.mensagem && !fora ? `<pre class="mensagem">${esc(c.mensagem)}</pre>` : '';
+    const nome = selecionavel
+      ? `<label for="caso-${indice}-${esc(c.idDom)}">${grupo}${esc(c.nome)}</label>` : `${grupo}${esc(c.nome)}`;
+    const marca = selecionavel
+      ? `<td class="marca"><input type="checkbox" id="caso-${indice}-${esc(c.idDom)}" data-indice="${indice}" data-id="${esc(c.id)}"
+           ${marcados.has(c.id) ? 'checked' : ''} aria-label="Selecionar ${esc(c.nome)}"></td>` : '';
+    return `<tr class="${classe}${marcados.has(c.id) ? ' selecionado' : ''}" data-busca="${esc((c.grupo + ' ' + c.nome + ' ' + c.id).toLowerCase())}"
+        data-status="${fora ? 'PENDENTE' : esc(c.status)}">
+      ${marca}<td class="icone" title="${esc(titulo)}">${icone}</td>
+      <td>${nome}${mensagem}</td>
+      <td class="num discreto">${fora ? '' : formatarDuracao(c.duracaoMs)}</td></tr>`;
+  }).join('');
+  return `<table class="tabela casos"><thead><tr>${selecionavel ? '<th></th>' : ''}<th></th><th>Teste</th><th class="num">Duração</th></tr></thead>
+    <tbody>${linhas}</tbody></table>`;
+}
+
+function renderizarExecucao(a) {
+  if (!a) return;
+  const terminal = /CONCLUIDA|FALHOU|CANCELADA/.test(a.status);
+  $('#execucao-aguarde').hidden = terminal;
+  $('#execucao-conteudo').hidden = !terminal;
+  if (!terminal) return;
+
+  const assinatura = JSON.stringify([a.id, a.executandoTestes, a.arquivos.map(x => [x.execucaoManual?.executadaEm, x.execucao?.situacao])]);
+  if (assinatura !== estado.assinaturaExecucao) {
+    estado.assinaturaExecucao = assinatura;
+    const conteiner = $('#execucao-arquivos');
+    conteiner.innerHTML = '';
+    a.arquivos.forEach(arq => conteiner.append(criarCartaoExecucao(arq)));
+    renderizarResumoExecucao(a);
+  }
+  if (a.executandoTestes && !estado.executando) {
+    $('#execucao-status').innerHTML = '<span class="girando">Há uma execução de testes em andamento…</span>';
+    agendarAtualizacao(1500);
+  } else if (!estado.executando) {
+    const ultima = a.arquivos.map(x => x.execucaoManual?.executadaEm).filter(Boolean).sort().pop();
+    $('#execucao-status').textContent = ultima ? `Última execução às ${hora(ultima)}.` : 'Os resultados abaixo são da análise. Execute para atualizá-los.';
+  }
+  aplicarFiltro();
+  atualizarSelecaoUi();
+}
+
+function renderizarResumoExecucao(a) {
+  const linhas = a.arquivos.flatMap(casosDoArquivo).filter(c => c.rodada !== 'fora');
+  const resumo = $('#execucao-resumo');
+  if (!linhas.length) { resumo.hidden = true; return; }
+  const conta = s => linhas.filter(c => c.status === s).length;
+  const metricas = [
+    [linhas.length, 'teste(s) com resultado'],
+    [conta('PASSOU'), 'passaram'],
+    [conta('FALHOU') + conta('ERRO'), 'falharam'],
+    [conta('IGNORADO'), 'ignorado(s)'],
+  ];
+  resumo.innerHTML = metricas.map(([v, r], i) =>
+    `<div class="cartao metrica"><div class="metrica-valor${i === 2 && v ? ' texto-erro' : ''}">${esc(v)}</div><div class="metrica-rotulo">${esc(r)}</div></div>`).join('');
+  resumo.hidden = false;
+}
+
+function criarCartaoExecucao(arq) {
+  const cartao = document.createElement('article');
+  cartao.className = 'cartao exec-arquivo';
+  cartao.dataset.indice = arq.indice;
+  const executavel = arquivoExecutavel(arq);
+  const casos = casosDoArquivo(arq);
+  // ids no DOM: posição do caso, para não depender de caracteres especiais dos nomes
+  casos.forEach((c, i) => { c.idDom = i; });
+  const resultado = arq.execucaoManual?.resultado || arq.execucao;
+  const [rotulo, classe] = resultado ? (ROTULOS_SITUACAO[resultado.situacao] || [resultado.situacao, '']) : ['Sem testes', ''];
+  const cobertura = resultado?.cobertura;
+  const pct = cobertura ? percentual(cobertura.linhasExecutadas, cobertura.totalLinhas) : null;
+
+  cartao.innerHTML = `<div class="exec-cabecalho">
+      ${executavel && casos.length ? `<input type="checkbox" class="marca-arquivo" data-indice="${arq.indice}" aria-label="Selecionar todos os testes de ${esc(arq.caminho)}">` : ''}
+      <span class="arquivo-nome">${esc(arq.caminho)}</span>
+      <span class="arquivo-meta">
+        <span class="selo">${esc(arq.linguagemNome)}</span>
+        ${resultado?.testesExecutados != null ? `<span class="selo">${resultado.testesExecutados - (resultado.testesFalharam || 0)}/${resultado.testesExecutados} passaram</span>` : ''}
+        ${pct !== null ? `<span class="selo" title="Cobertura de linhas desta execução"><span class="mini-barra"><span style="width:${pct}%"></span></span> ${formatarPct(pct)}</span>` : ''}
+        <span class="selo ${classe}">${esc(rotulo)}</span>
+      </span>
+      ${executavel ? `<button type="button" class="botao botao-secundario botao-mini" data-executar-arquivo="${arq.indice}">▶ Executar arquivo</button>` : ''}
+    </div>
+    <div class="exec-corpo"></div>`;
+
+  const corpo = $('.exec-corpo', cartao);
+  if (!executavel) {
+    corpo.innerHTML = `<p class="vazio">${esc(arq.execucao?.resumo
+      ? 'Não é possível executar: ' + arq.execucao.resumo + '.'
+      : arq.erro ? 'Não há testes para executar: ' + arq.erro : 'Não há testes gerados para este arquivo.')}</p>`;
+    return cartao;
+  }
+  if (casos.length) {
+    corpo.innerHTML = tabelaCasos(casos, arq.indice);
+  } else {
+    corpo.innerHTML = `<p class="vazio">A lista de testes não está disponível (por exemplo, o arquivo de teste não compilou). Use “Executar arquivo” para rodá-lo inteiro.</p>`;
+  }
+  if (arq.execucaoManual) {
+    const r = arq.execucaoManual.resultado;
+    corpo.insertAdjacentHTML('afterbegin', `<p class="discreto pequeno">Executado às ${esc(hora(arq.execucaoManual.executadaEm))}
+      ${arq.execucaoManual.selecao.length ? `· ${arq.execucaoManual.selecao.length} teste(s) selecionado(s)` : '· todos os testes'} — ${esc(r.resumo)}</p>`);
+  }
+  if (resultado?.saida) {
+    corpo.insertAdjacentHTML('beforeend', `<details><summary>Saída do terminal</summary><pre class="saida">${esc(resultado.saida)}</pre></details>`);
+  }
+  if (cobertura) {
+    const detalhes = document.createElement('details');
+    detalhes.innerHTML = `<summary>Cobertura desta execução (${formatarPct(pct)} das linhas)</summary>`;
+    detalhes.addEventListener('toggle', () => {
+      if (detalhes.open && detalhes.childElementCount === 1) detalhes.insertAdjacentHTML('beforeend', blocoCodigo(arq.codigoFonte, cobertura));
+    }, { once: false });
+    corpo.append(detalhes);
+  }
+  return cartao;
+}
+
+function idsDoArquivo(indice, somenteVisiveis = false) {
+  const linhas = [...document.querySelectorAll(`#execucao-arquivos [data-indice="${indice}"] tbody tr`)];
+  return [...new Set(linhas.filter(tr => !somenteVisiveis || !tr.hidden).map(tr => $('input', tr)?.dataset.id).filter(Boolean))];
+}
+
+function totalSelecionados() {
+  let total = 0;
+  estado.selecao.forEach(ids => { total += ids.size; });
+  return total;
+}
+
+function atualizarSelecaoUi() {
+  document.querySelectorAll('#execucao-arquivos .casos input[type=checkbox]').forEach(caixa => {
+    const marcado = estado.selecao.get(Number(caixa.dataset.indice))?.has(caixa.dataset.id) || false;
+    caixa.checked = marcado;
+    caixa.closest('tr').classList.toggle('selecionado', marcado);
+  });
+  document.querySelectorAll('#execucao-arquivos .marca-arquivo').forEach(caixa => {
+    const indice = Number(caixa.dataset.indice);
+    const todos = idsDoArquivo(indice);
+    const marcados = estado.selecao.get(indice) || new Set();
+    const quantos = todos.filter(id => marcados.has(id)).length;
+    caixa.checked = quantos > 0 && quantos === todos.length;
+    caixa.indeterminate = quantos > 0 && quantos < todos.length;
+  });
+  const total = totalSelecionados();
+  const botao = $('#executar-selecionados');
+  botao.textContent = total ? `Executar selecionados (${total})` : 'Executar selecionados';
+  botao.disabled = !total || estado.executando || Boolean(estado.analise?.executandoTestes);
+  $('#executar-todos').disabled = estado.executando || Boolean(estado.analise?.executandoTestes)
+    || !estado.analise?.arquivos.some(arquivoExecutavel);
+  document.querySelectorAll('[data-executar-arquivo]').forEach(b => { b.disabled = estado.executando; });
+}
+
+function alternarSelecao(indice, ids, marcar) {
+  const conjunto = estado.selecao.get(indice) || new Set();
+  ids.forEach(id => (marcar ? conjunto.add(id) : conjunto.delete(id)));
+  if (conjunto.size) estado.selecao.set(indice, conjunto); else estado.selecao.delete(indice);
+  atualizarSelecaoUi();
+}
+
+function aplicarFiltro() {
+  const termo = estado.filtroTestes.trim().toLowerCase();
+  const filtrando = Boolean(termo) || estado.somenteFalhas;
+  document.querySelectorAll('#execucao-arquivos .exec-arquivo').forEach(cartao => {
+    const linhas = [...cartao.querySelectorAll('.casos tbody tr')];
+    let visiveis = 0;
+    linhas.forEach(tr => {
+      const ok = (!termo || tr.dataset.busca.includes(termo))
+        && (!estado.somenteFalhas || ['FALHOU', 'ERRO'].includes(tr.dataset.status));
+      tr.hidden = !ok;
+      if (ok) visiveis++;
+    });
+    cartao.hidden = filtrando && visiveis === 0;
+  });
+}
+
+async function executarTestes(pedidos, descricao) {
+  if (estado.executando) return;
+  estado.executando = true;
+  mostrarAlerta($('#execucao-erro'), '');
+  $('#execucao-status').innerHTML = `<span class="girando">${esc(descricao)}…</span>`;
+  atualizarSelecaoUi();
+  const id = estado.analiseId;
+  try {
+    const opcoes = { method: 'POST' };
+    if (pedidos) {
+      opcoes.headers = { 'Content-Type': 'application/json' };
+      opcoes.body = JSON.stringify({ arquivos: pedidos });
+    }
+    const resposta = await fetch(`/api/analises/${encodeURIComponent(id)}/execucoes`, opcoes);
+    if (id !== estado.analiseId) return;
+    if (!resposta.ok) {
+      mostrarAlerta($('#execucao-erro'), await lerErro(resposta));
+      $('#execucao-status').textContent = '';
+      return;
+    }
+    estado.analise = await resposta.json();
+  } catch {
+    mostrarAlerta($('#execucao-erro'), 'Não foi possível falar com o servidor. Verifique se ele ainda está em execução.');
+    $('#execucao-status').textContent = '';
+  } finally {
+    estado.executando = false;
+    if (id === estado.analiseId && estado.analise) renderizarAnalise(estado.analise);
+    atualizarSelecaoUi();
+  }
+}
+
+function mostrarVista(nome, atualizarUrl = true) {
+  estado.vista = nome;
+  document.querySelectorAll('.abas-vista [role=tab]').forEach(b => {
+    const sel = b.dataset.vista === nome;
+    b.setAttribute('aria-selected', String(sel));
+    b.tabIndex = sel ? 0 : -1;
+  });
+  $('#vista-resultados').hidden = nome !== 'resultados';
+  $('#vista-executar').hidden = nome !== 'executar';
+  if (atualizarUrl && estado.analiseId) {
+    history.replaceState(null, '', `#/analise/${estado.analiseId}${nome === 'executar' ? '/executar' : ''}`);
+  }
+  if (nome === 'executar') renderizarExecucao(estado.analise);
+}
+
+function configurarExecucao() {
+  const abas = [...document.querySelectorAll('.abas-vista [role=tab]')];
+  abas.forEach((b, i) => {
+    b.addEventListener('click', () => mostrarVista(b.dataset.vista));
+    b.addEventListener('keydown', e => {
+      const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!delta) return;
+      const alvo = abas[(i + delta + abas.length) % abas.length];
+      mostrarVista(alvo.dataset.vista);
+      alvo.focus();
+    });
+  });
+  $('#executar-todos').addEventListener('click', () => executarTestes(null, 'Executando todos os testes'));
+  $('#executar-selecionados').addEventListener('click', () => {
+    const pedidos = [...estado.selecao.entries()].filter(([, ids]) => ids.size)
+      .map(([indice, ids]) => ({ indice, testes: [...ids] }));
+    if (pedidos.length) executarTestes(pedidos, `Executando ${totalSelecionados()} teste(s) selecionado(s)`);
+  });
+  const lista = $('#execucao-arquivos');
+  lista.addEventListener('change', e => {
+    const caixa = e.target;
+    if (!(caixa instanceof HTMLInputElement) || caixa.type !== 'checkbox') return;
+    const indice = Number(caixa.dataset.indice);
+    if (caixa.classList.contains('marca-arquivo')) {
+      alternarSelecao(indice, idsDoArquivo(indice, true), caixa.checked);
+    } else {
+      alternarSelecao(indice, [caixa.dataset.id], caixa.checked);
+    }
+  });
+  lista.addEventListener('click', e => {
+    const botao = e.target.closest('[data-executar-arquivo]');
+    if (!botao) return;
+    const arq = estado.analise.arquivos[Number(botao.dataset.executarArquivo)];
+    executarTestes([{ indice: arq.indice, testes: [] }], `Executando os testes de ${arq.caminho}`);
+  });
+  $('#filtro-testes').addEventListener('input', e => { estado.filtroTestes = e.target.value; aplicarFiltro(); });
+  $('#somente-falhas').addEventListener('change', e => { estado.somenteFalhas = e.target.checked; aplicarFiltro(); });
+  $('#marcar-todos').addEventListener('click', () => {
+    document.querySelectorAll('#execucao-arquivos .exec-arquivo').forEach(cartao => {
+      const indice = Number(cartao.dataset.indice);
+      alternarSelecao(indice, idsDoArquivo(indice, true), true);
+    });
+  });
+  $('#desmarcar-todos').addEventListener('click', () => { estado.selecao.clear(); atualizarSelecaoUi(); });
 }
 
 // ------------------------------------------------------------------ navegação
@@ -800,9 +1126,10 @@ function mostrarTela(nome) {
 }
 
 function rota() {
-  const m = location.hash.match(/^#\/analise\/([\w-]+)$/);
+  const m = location.hash.match(/^#\/analise\/([\w-]+)(\/executar)?$/);
   if (m) {
     abrirAnalise(m[1]);
+    mostrarVista(m[2] ? 'executar' : 'resultados', false);
   } else {
     fecharEventos();
     estado.analiseId = null;
@@ -812,6 +1139,7 @@ function rota() {
 }
 
 configurarFormulario();
+configurarExecucao();
 $('#cancelar').addEventListener('click', cancelar);
 window.addEventListener('hashchange', rota);
 carregarInfo();

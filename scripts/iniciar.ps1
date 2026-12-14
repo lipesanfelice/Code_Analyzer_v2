@@ -1,0 +1,116 @@
+﻿# =============================================================================
+#  Code Analyzer — inicializador para Windows (chamado por iniciar.bat)
+#
+#  Coloca no PATH as ferramentas instaladas pelo instalar.bat (JDK, Python com
+#  pytest/coverage, Node.js e Go), confere o que está disponível, recompila o
+#  programa se o código mudou, inicia o servidor e abre o navegador.
+#  Para encerrar, feche esta janela ou pressione Ctrl+C.
+#
+#  Opções:  -Porta N         porta HTTP (padrão: 8080, ou a variável PORT)
+#           -SemNavegador    não abre o navegador
+# =============================================================================
+param(
+    [int]$Porta = 0,
+    [switch]$SemNavegador
+)
+
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\ambiente.ps1"
+
+if ($Porta -le 0) { $Porta = if ($env:PORT) { [int]$env:PORT } else { 8080 } }
+
+Carregar-Ambiente
+
+# ----------------------------------------------------------------- ferramentas
+Escrever-Titulo "Ferramentas"
+$v = Versao-Java
+if ($v -lt $JavaMinimo) {
+    Escrever-Erro "JDK $JavaMinimo não encontrado. Execute instalar.bat primeiro."
+    exit 1
+}
+Escrever-Ok "Java $v (testes Java)"
+if (Python-Com-Pytest) { Escrever-Ok "Python + pytest + coverage (testes Python)" }
+else { Escrever-Aviso "Python com pytest não encontrado: os testes Python não serão executados." }
+$v = Versao-Node
+if ($v -ge $NodeMinimo) { Escrever-Ok "Node.js $v (testes JavaScript)" }
+elseif ($v -ge 18) { Escrever-Aviso "Node.js ${v}: os testes JavaScript rodam, mas sem cobertura (requer o $NodeMinimo)." }
+else { Escrever-Aviso "Node.js $NodeMinimo não encontrado: os testes JavaScript não serão executados." }
+if ((Versao-Go) -ge $GoMinimo) { Escrever-Ok "$((Executar 'go' @('env', 'GOVERSION')).Texto) (testes Go)" }
+else { Escrever-Aviso "Go não encontrado: os testes Go não serão executados." }
+$arqEnv = Join-Path $Raiz '.env'
+$temChave = $env:IA_API_KEY -or $env:GROQ_API_KEY -or $env:OPENAI_API_KEY -or
+    ((Test-Path $arqEnv) -and (Select-String -Path $arqEnv -Pattern '^(IA_API_KEY|GROQ_API_KEY|OPENAI_API_KEY)=.+' -Quiet))
+if (-not $temChave) { Escrever-Aviso "Chave da IA não configurada: defina IA_API_KEY no arquivo .env (ou rode instalar.bat)." }
+
+# ----------------------------------------------------------------- compilação
+$precisaCompilar = -not (Test-Path $Jar)
+if (-not $precisaCompilar) {
+    $dataJar = (Get-Item $Jar).LastWriteTime
+    $fontes = @(Get-ChildItem -Recurse -File (Join-Path $Raiz 'app\src')) +
+        @(Get-Item (Join-Path $Raiz 'app\build.gradle'), (Join-Path $Raiz 'gradle\libs.versions.toml'))
+    $precisaCompilar = [bool]($fontes | Where-Object { $_.LastWriteTime -gt $dataJar } | Select-Object -First 1)
+}
+if ($precisaCompilar) {
+    Escrever-Titulo "Compilando o Code Analyzer (o código mudou desde a última compilação)"
+    Push-Location $Raiz
+    try {
+        & "$Raiz\gradlew.bat" --no-daemon -q bootJar
+        if ($LASTEXITCODE -ne 0) { Escrever-Erro "A compilação falhou (veja as mensagens acima)."; exit 1 }
+    } finally {
+        Pop-Location
+    }
+    Escrever-Ok "Programa gerado em app\build\libs\code-analyzer.jar"
+}
+
+# ----------------------------------------------------------------- servidor
+function Porta-Ocupada([int]$P) {
+    $cliente = New-Object Net.Sockets.TcpClient
+    try {
+        $tentativa = $cliente.BeginConnect('127.0.0.1', $P, $null, $null)
+        return ($tentativa.AsyncWaitHandle.WaitOne(300) -and $cliente.Connected)
+    } catch { return $false } finally { $cliente.Close() }
+}
+
+function Abrir-Navegador([string]$Url) {
+    if (-not $SemNavegador) { Start-Process $Url }
+}
+
+if (Porta-Ocupada $Porta) {
+    $nossa = $false
+    try { $nossa = [bool](Invoke-RestMethod -Uri "http://localhost:$Porta/api/info" -UseBasicParsing -TimeoutSec 3).versao } catch { }
+    if ($nossa) {
+        Escrever-Ok "O Code Analyzer já está rodando em http://localhost:$Porta"
+        Abrir-Navegador "http://localhost:$Porta/"
+        exit 0
+    }
+    $original = $Porta
+    foreach ($p in ($Porta + 1)..($Porta + 20)) {
+        if (-not (Porta-Ocupada $p)) { $Porta = $p; break }
+    }
+    if ($Porta -eq $original) { Escrever-Erro "A porta $original está ocupada. Use -Porta para escolher outra."; exit 1 }
+    Escrever-Aviso "A porta $original está ocupada; usando a porta $Porta."
+}
+
+Escrever-Titulo "Iniciando o servidor em http://localhost:$Porta"
+$env:PORT = "$Porta"
+$java = if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { 'java' }
+$servidor = Start-Process -FilePath $java -ArgumentList '-jar', ('"' + $Jar + '"') -WorkingDirectory $Raiz -NoNewWindow -PassThru
+try {
+    $pronto = $false
+    for ($i = 0; $i -lt 180 -and -not $pronto; $i++) {
+        if ($servidor.HasExited) { Escrever-Erro "O servidor terminou durante a inicialização (veja as mensagens acima)."; exit 1 }
+        $pronto = Porta-Ocupada $Porta
+        if (-not $pronto) { Start-Sleep -Seconds 1 }
+    }
+    if (-not $pronto) { Escrever-Erro "O servidor não respondeu a tempo."; exit 1 }
+    Write-Host ""
+    Escrever-Ok "Code Analyzer pronto em http://localhost:$Porta  —  feche esta janela ou pressione Ctrl+C para encerrar."
+    Write-Host ""
+    Abrir-Navegador "http://localhost:$Porta/"
+    $servidor.WaitForExit()
+} finally {
+    if (-not $servidor.HasExited) {
+        Write-Host "Encerrando o Code Analyzer…"
+        Stop-Process -Id $servidor.Id -Force -ErrorAction SilentlyContinue
+    }
+}

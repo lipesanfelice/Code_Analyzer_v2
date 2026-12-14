@@ -10,3 +10,6 @@
 # Binary files should be left untouched
 *.jar           binary
 
+# Scripts do instalador e do inicializador (instalar/iniciar)
+*.ps1           text eol=crlf
+*.sh            text eol=lf

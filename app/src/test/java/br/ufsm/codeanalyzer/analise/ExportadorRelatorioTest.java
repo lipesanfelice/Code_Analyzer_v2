@@ -18,14 +18,16 @@ class ExportadorRelatorioTest {
     @Test
     void geraRelatorioEArquivosDeTesteSemColisaoDeNomes() throws Exception {
         Cobertura c = Cobertura.dasLinhas(java.util.Set.of(1, 2, 3), java.util.Set.of(4), 2, 1, List.of());
-        AnaliseDto.Execucao exec = new AnaliseDto.Execucao(Situacao.APROVADO, "todos os testes passaram", "", 3, 0, c);
+        AnaliseDto.Execucao exec = new AnaliseDto.Execucao(Situacao.APROVADO, "todos os testes passaram", "", 3, 0, c,
+                List.of(new br.ufsm.codeanalyzer.execucao.CasoTeste("a.UtilTest#soma()", "soma()", "UtilTest",
+                        br.ufsm.codeanalyzer.execucao.CasoTeste.Status.PASSOU, 12.5, null)));
         AnaliseDto.Arquivo a = new AnaliseDto.Arquivo(0, "a/Util.java", "java", "Java", EtapaArquivo.CONCLUIDO, "",
-                "## Resumo\nok", "UtilTest.java", "class UtilTest {}", "## Lacunas\nnada", "JUnit", exec,
+                "## Resumo\nok", "UtilTest.java", "class UtilTest {}", "## Lacunas\nnada", "JUnit", exec, null,
                 List.of(new Tentativa(1, Situacao.APROVADO, "todos os testes passaram", "")), null);
         AnaliseDto.Arquivo b = new AnaliseDto.Arquivo(1, "a/Util.java", "java", "Java", EtapaArquivo.ERRO, "",
-                null, "UtilTest.java", "class UtilTest2 {}", null, null, null, List.of(), "HTTP 413");
+                null, "UtilTest.java", "class UtilTest2 {}", null, null, null, null, List.of(), "HTTP 413");
         AnaliseDto dto = new AnaliseDto("12345678-abc", StatusAnalise.CONCLUIDA, 100, "Projeto p.zip", "groq / m",
-                Instant.now(), Instant.now(), Instant.now(), null, List.of("x.md (ignorado)"), List.of(a, b));
+                Instant.now(), Instant.now(), Instant.now(), null, List.of("x.md (ignorado)"), false, List.of(a, b));
 
         List<String> nomes = new ArrayList<>();
         String relatorio = null;

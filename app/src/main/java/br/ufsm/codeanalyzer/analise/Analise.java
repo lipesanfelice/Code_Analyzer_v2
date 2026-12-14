@@ -3,6 +3,7 @@ package br.ufsm.codeanalyzer.analise;
 import br.ufsm.codeanalyzer.entrada.ArquivoFonte;
 import br.ufsm.codeanalyzer.entrada.EntradaProjeto;
 import br.ufsm.codeanalyzer.execucao.ResultadoExecucao;
+import br.ufsm.codeanalyzer.execucao.Situacao;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -33,6 +35,7 @@ public class Analise {
     private Instant concluidaEm;
     private String erro;
     private volatile boolean cancelamentoSolicitado;
+    private final AtomicBoolean execucaoManual = new AtomicBoolean();
 
     public Analise(EntradaProjeto projeto, String origem, String modeloIa, Clock relogio) {
         this.projeto = projeto;
@@ -183,6 +186,37 @@ public class Analise {
         registrar(Evento.Tipo.ARQUIVO, a.fonte.caminho() + ": " + motivo, i);
     }
 
+    // ------------------------------------------------------------------ execução manual (aba "Executar testes")
+
+    /** Código do teste atual do arquivo (null se não foi gerado). */
+    public synchronized String codigoTeste(int i) {
+        return arquivos.get(i).codigoTeste;
+    }
+
+    /** Situação da execução automática do arquivo (null se não houve). */
+    public synchronized Situacao situacaoExecucao(int i) {
+        ResultadoExecucao r = arquivos.get(i).execucao;
+        return r == null ? null : r.situacao();
+    }
+
+    /** Reserva a análise para uma execução manual; false se já houver uma em andamento. */
+    public boolean iniciarExecucaoManual() {
+        return execucaoManual.compareAndSet(false, true);
+    }
+
+    public void encerrarExecucaoManual() {
+        execucaoManual.set(false);
+    }
+
+    public boolean execucaoManualEmAndamento() {
+        return execucaoManual.get();
+    }
+
+    public synchronized void definirExecucaoManual(int i, ResultadoExecucao resultado, List<String> selecao) {
+        arquivos.get(i).execucaoManual = new AnaliseDto.ExecucaoManual(relogio.instant(), List.copyOf(selecao),
+                EstadoArquivo.dto(resultado));
+    }
+
     // ------------------------------------------------------------------ eventos
 
     private void registrar(Evento.Tipo tipo, String mensagem, Integer arquivo) {
@@ -229,7 +263,7 @@ public class Analise {
             lista.add(arquivos.get(i).paraDto(i));
         }
         return new AnaliseDto(id, status, progresso(), origem, modeloIa, criadaEm, iniciadaEm, concluidaEm, erro,
-                projeto.ignorados(), lista);
+                projeto.ignorados(), execucaoManual.get(), lista);
     }
 
     /** Estado mutável de um arquivo; acessado apenas com o lock da análise. */
@@ -243,19 +277,22 @@ public class Analise {
         private String explicacao;
         private String ferramenta;
         private ResultadoExecucao execucao;
+        private AnaliseDto.ExecucaoManual execucaoManual;
         private String erro;
 
         EstadoArquivo(ArquivoFonte fonte) {
             this.fonte = fonte;
         }
 
+        static AnaliseDto.Execucao dto(ResultadoExecucao r) {
+            return r == null ? null : new AnaliseDto.Execucao(r.situacao(), r.resumo(), r.saida(),
+                    r.testesExecutados(), r.testesFalharam(), r.cobertura(), r.casos());
+        }
+
         AnaliseDto.Arquivo paraDto(int indice) {
-            AnaliseDto.Execucao exec = execucao == null ? null : new AnaliseDto.Execucao(
-                    execucao.situacao(), execucao.resumo(), execucao.saida(),
-                    execucao.testesExecutados(), execucao.testesFalharam(), execucao.cobertura());
             return new AnaliseDto.Arquivo(indice, fonte.caminho(), fonte.linguagem().id(), fonte.linguagem().nome(),
-                    etapa, fonte.conteudo(), analise, nomeArquivoTeste, codigoTeste, explicacao, ferramenta, exec,
-                    List.copyOf(tentativas), erro);
+                    etapa, fonte.conteudo(), analise, nomeArquivoTeste, codigoTeste, explicacao, ferramenta, dto(execucao),
+                    execucaoManual, List.copyOf(tentativas), erro);
         }
     }
 }

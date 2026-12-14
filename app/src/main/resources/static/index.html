@@ -119,12 +119,44 @@
     </div>
 
     <div id="erro-analise" class="alerta alerta-erro" role="alert" hidden></div>
-    <div id="resumo" class="resumo" hidden></div>
-    <div id="arquivos"></div>
-    <details id="ignorados" class="cartao ignorados" hidden>
-      <summary></summary>
-      <ul></ul>
-    </details>
+
+    <div class="abas abas-vista" role="tablist" aria-label="Seções da análise">
+      <button type="button" role="tab" class="aba" id="aba-resultados" data-vista="resultados" aria-controls="vista-resultados" aria-selected="true">Resultados</button>
+      <button type="button" role="tab" class="aba" id="aba-executar" data-vista="executar" aria-controls="vista-executar" aria-selected="false" tabindex="-1">Executar testes</button>
+    </div>
+
+    <div id="vista-resultados" role="tabpanel" aria-labelledby="aba-resultados">
+      <div id="resumo" class="resumo" hidden></div>
+      <div id="arquivos"></div>
+      <details id="ignorados" class="cartao ignorados" hidden>
+        <summary></summary>
+        <ul></ul>
+      </details>
+    </div>
+
+    <div id="vista-executar" role="tabpanel" aria-labelledby="aba-executar" hidden>
+      <div id="execucao-aguarde" class="cartao painel vazio" hidden>
+        Os testes poderão ser executados aqui quando a análise terminar.
+      </div>
+      <div id="execucao-conteudo" hidden>
+        <div class="cartao painel barra-execucao">
+          <div class="barra-execucao-acoes">
+            <button type="button" id="executar-todos" class="botao botao-primario">▶ Executar todos</button>
+            <button type="button" id="executar-selecionados" class="botao botao-secundario" disabled>Executar selecionados</button>
+            <span id="execucao-status" class="discreto pequeno" aria-live="polite"></span>
+          </div>
+          <div class="barra-execucao-filtros">
+            <input type="search" id="filtro-testes" placeholder="Filtrar testes pelo nome…" aria-label="Filtrar testes pelo nome">
+            <label class="opcao"><input type="checkbox" id="somente-falhas"> Só falhas</label>
+            <button type="button" id="marcar-todos" class="botao botao-secundario botao-mini">Marcar todos</button>
+            <button type="button" id="desmarcar-todos" class="botao botao-secundario botao-mini">Limpar seleção</button>
+          </div>
+        </div>
+        <div id="execucao-erro" class="alerta alerta-erro" role="alert" hidden></div>
+        <div id="execucao-resumo" class="resumo" hidden></div>
+        <div id="execucao-arquivos"></div>
+      </div>
+    </div>
   </section>
 </main>
 

@@ -83,7 +83,7 @@ class ExecutoresScriptTest {
 
     @Nested
     class JavaScript {
-        final ExecutorJavaScript executor = new ExecutorJavaScript(Configuracoes.padrao());
+        final ExecutorJavaScript executor = new ExecutorJavaScript(Configuracoes.padrao(), new ObjectMapper());
 
         @Test
         void commonJs() {

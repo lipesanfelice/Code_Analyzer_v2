@@ -25,3 +25,6 @@ application-local.yml
 # Saídas de execução da ferramenta
 workspace/
 app/workspace/
+
+# Ferramentas baixadas pelo instalar.sh / instalar.bat
+.ferramentas/

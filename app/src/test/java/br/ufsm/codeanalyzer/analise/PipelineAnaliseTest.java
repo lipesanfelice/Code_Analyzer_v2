@@ -187,7 +187,7 @@ class PipelineAnaliseTest {
             public Linguagem linguagem() { return Linguagem.JAVA; }
             public boolean disponivel() { return true; }
             public String ferramenta() { return "fixo"; }
-            public ResultadoExecucao executar(Path d, EntradaProjeto p, ArquivoFonte a, String c) { return resultado; }
+            public ResultadoExecucao executar(Path d, EntradaProjeto p, ArquivoFonte a, String c, List<String> s) { return resultado; }
         };
     }
 }

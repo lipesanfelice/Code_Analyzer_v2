@@ -6,6 +6,10 @@ server:
 spring:
   application:
     name: code-analyzer
+  config:
+    # Configuração local opcional, criada pelo instalador: as mesmas variáveis deste arquivo
+    # no formato NOME=valor (ex.: IA_API_KEY=...). Variáveis de ambiente têm prioridade.
+    import: optional:file:./.env[.properties]
   servlet:
     multipart:
       max-file-size: ${UPLOAD_MAX_FILE_SIZE:10MB}

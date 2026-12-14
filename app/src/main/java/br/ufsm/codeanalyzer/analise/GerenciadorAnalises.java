@@ -129,6 +129,11 @@ public class GerenciadorAnalises {
         return true;
     }
 
+    /** Pasta onde cada execução cria seu diretório temporário. */
+    public Path diretorioTrabalho() {
+        return diretorioBase;
+    }
+
     public int emAndamento() {
         return tarefas.size();
     }

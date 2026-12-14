@@ -1,5 +1,6 @@
 package br.ufsm.codeanalyzer.analise;
 
+import br.ufsm.codeanalyzer.execucao.CasoTeste;
 import br.ufsm.codeanalyzer.execucao.Cobertura;
 import br.ufsm.codeanalyzer.execucao.Situacao;
 
@@ -104,6 +105,16 @@ public final class ExportadorRelatorio {
                 for (Tentativa t : a.tentativas()) {
                     md.append("- Tentativa ").append(t.numero()).append(": ").append(t.resumo()).append('\n');
                 }
+                if (!a.execucao().casos().isEmpty()) {
+                    md.append("\n| Teste | Resultado | Duração |\n|---|---|---|\n");
+                    for (CasoTeste caso : a.execucao().casos()) {
+                        String nome = (caso.grupo().isEmpty() ? "" : caso.grupo() + " › ") + caso.nome();
+                        md.append("| ").append(nome.replace("|", "\\|")).append(" | ").append(rotulo(caso.status()))
+                                .append(" | ").append(caso.duracaoMs() == null ? "—"
+                                        : String.format(Locale.ROOT, "%.1f ms", caso.duracaoMs()).replace('.', ','))
+                                .append(" |\n");
+                    }
+                }
                 Cobertura c = a.execucao().cobertura();
                 if (c != null && !c.linhasNaoCobertas().isEmpty()) {
                     md.append("\nLinhas não cobertas: ").append(c.linhasNaoCobertas()).append('\n');
@@ -132,6 +143,15 @@ public final class ExportadorRelatorio {
 
     private static int valor(Integer i) {
         return i == null ? 0 : i;
+    }
+
+    private static String rotulo(CasoTeste.Status s) {
+        return switch (s) {
+            case PASSOU -> "✅ passou";
+            case FALHOU -> "❌ falhou";
+            case ERRO -> "⚠️ erro";
+            case IGNORADO -> "➖ ignorado";
+        };
     }
 
     public static String rotulo(Situacao s) {

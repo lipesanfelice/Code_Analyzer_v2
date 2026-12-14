@@ -29,6 +29,8 @@ public class ExecutorGo implements ExecutorTestes {
 
     static final String MODULO = "usuario";
     private static final Pattern RESULTADO_TESTE = Pattern.compile("(?m)^--- (PASS|FAIL|SKIP): ");
+    private static final Pattern INICIO_TESTE = Pattern.compile("^=== (?:RUN|CONT|NAME)\\s+(\\S+)\\s*$");
+    private static final Pattern FIM_TESTE = Pattern.compile("^\\s*--- (PASS|FAIL|SKIP): (\\S+) \\(([\\d.]+)s\\)\\s*$");
     private static final Pattern BLOCO = Pattern.compile("^(.+):(\\d+)\\.\\d+,(\\d+)\\.\\d+ \\d+ (\\d+)$");
     private static final Pattern FUNCAO = Pattern.compile("^func\\s+(?:\\(\\s*\\w*\\s*\\*?\\s*(\\w+)[^)]*\\)\\s*)?(\\w+)");
 
@@ -59,7 +61,8 @@ public class ExecutorGo implements ExecutorTestes {
     }
 
     @Override
-    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste) {
+    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste,
+                                      List<String> selecao) {
         if (!disponivel()) {
             return ResultadoExecucao.naoExecutado("Go não está instalado neste servidor.");
         }
@@ -91,8 +94,12 @@ public class ExecutorGo implements ExecutorTestes {
             String relativoTeste = Arquivos.irmao(alvo, ConvencoesTeste.nomeArquivoTeste(alvo, codigoTeste));
             Arquivos.escrever(diretorio, relativoTeste, codigoTeste);
             Path perfil = diretorio.resolve("cobertura.out");
-            ProcessoExterno.Saida saida = ProcessoExterno.executar(
-                    List.of("go", "test", "-count=1", "-v", "-coverprofile=" + perfil, pacote),
+            List<String> comando = new ArrayList<>(List.of("go", "test", "-count=1", "-v", "-coverprofile=" + perfil));
+            if (!selecao.isEmpty()) {
+                comando.add("-run=" + padraoNomes(selecao));
+            }
+            comando.add(pacote);
+            ProcessoExterno.Saida saida = ProcessoExterno.executar(comando,
                     diretorio, ambiente, config.timeout(), config.maxSaidaCaracteres());
             if (saida.tempoEsgotado()) {
                 return new ResultadoExecucao(Situacao.TEMPO_ESGOTADO, "Os testes excederam o tempo limite de "
@@ -119,14 +126,66 @@ public class ExecutorGo implements ExecutorTestes {
             Situacao situacao;
             if (executados == 0) {
                 situacao = Situacao.REPROVADO;
-                texto = "Nenhum teste foi encontrado (funções devem se chamar TestXxx(t *testing.T)).\n" + texto;
+                texto = (selecao.isEmpty()
+                        ? "Nenhum teste foi encontrado (funções devem se chamar TestXxx(t *testing.T)).\n"
+                        : "Nenhum dos testes selecionados foi encontrado.\n") + texto;
             } else {
                 situacao = saida.ok() && falhas == 0 ? Situacao.APROVADO : Situacao.REPROVADO;
             }
-            return new ResultadoExecucao(situacao, texto, executados, falhas, cobertura);
+            return new ResultadoExecucao(situacao, texto, executados, falhas, cobertura, casos(saida.texto()));
         } catch (IOException e) {
             return ResultadoExecucao.naoExecutado("Falha ao preparar a execução: " + e.getMessage());
         }
+    }
+
+    /** Padrão para {@code -run}: os ids são nomes de testes de nível superior (TestXxx). */
+    static String padraoNomes(List<String> ids) {
+        return "^(" + String.join("|", ids.stream()
+                .map(id -> id.replaceAll("[\\\\^$.|?*+()\\[\\]{}]", "\\\\$0")).toList()) + ")$";
+    }
+
+    /**
+     * Lê os casos da saída de {@code go test -v}. Mensagens ({@code t.Log}, {@code t.Error}) são
+     * atribuídas ao último teste iniciado ({@code === RUN}/{@code CONT}). Subtestes ({@code TestX/caso})
+     * aparecem como casos, mas só podem ser selecionados pelo teste de nível superior.
+     */
+    static List<CasoTeste> casos(String saida) {
+        record Resultado(String nome, String status, double segundos) {
+        }
+        List<Resultado> resultados = new ArrayList<>();
+        Map<String, StringBuilder> mensagens = new HashMap<>();
+        String atual = null;
+        for (String linha : saida.split("\n")) {
+            Matcher inicio = INICIO_TESTE.matcher(linha);
+            Matcher fim = FIM_TESTE.matcher(linha);
+            if (inicio.matches()) {
+                atual = inicio.group(1);
+            } else if (fim.matches()) {
+                resultados.add(new Resultado(fim.group(2), fim.group(1), Double.parseDouble(fim.group(3))));
+            } else if (atual != null && linha.startsWith("    ") && !linha.isBlank()) {
+                mensagens.computeIfAbsent(atual, k -> new StringBuilder()).append(linha.strip()).append('\n');
+            }
+        }
+        List<CasoTeste> r = new ArrayList<>();
+        for (Resultado res : resultados) {
+            boolean temFilhos = resultados.stream().anyMatch(o -> o.nome().startsWith(res.nome() + "/"));
+            StringBuilder msg = mensagens.get(res.nome());
+            if (temFilhos && msg == null) {
+                continue; // o resultado já aparece nos subtestes
+            }
+            CasoTeste.Status status = switch (res.status()) {
+                case "FAIL" -> CasoTeste.Status.FALHOU;
+                case "SKIP" -> CasoTeste.Status.IGNORADO;
+                default -> CasoTeste.Status.PASSOU;
+            };
+            int barra = res.nome().indexOf('/');
+            String id = barra < 0 ? res.nome() : res.nome().substring(0, barra);
+            int ultima = res.nome().lastIndexOf('/');
+            String grupo = ultima < 0 ? "" : res.nome().substring(0, ultima).replace("/", " › ");
+            r.add(new CasoTeste(id, res.nome().substring(ultima + 1).replace('_', ' '), grupo, status,
+                    res.segundos() * 1000, msg == null ? null : msg.toString()));
+        }
+        return r;
     }
 
     /** Converte o perfil de cobertura do Go (blocos de linhas) em {@link Cobertura} do arquivo informado. */

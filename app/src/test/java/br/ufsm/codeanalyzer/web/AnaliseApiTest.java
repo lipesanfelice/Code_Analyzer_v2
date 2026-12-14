@@ -198,6 +198,66 @@ class AnaliseApiTest {
         assertThat(retomada.body()).doesNotContain("event:");
     }
 
+    static final String TESTE_DOIS = """
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class SomaTest {
+                @Test void soma() { assertEquals(5, new Soma().somar(2, 3)); }
+                @Test void zero() { assertEquals(0, new Soma().somar(0, 0)); }
+            }
+            """;
+
+    @Test
+    void executaTodosOsTestesOuApenasOsSelecionados() throws Exception {
+        ia.codigos.clear();
+        ia.codigos.add(TESTE_DOIS);
+        String id = criar();
+        JsonNode fim = aguardar(id);
+        assertThat(fim.at("/arquivos/0/execucao/casos")).hasSize(2);
+        assertThat(fim.at("/arquivos/0/execucao/casos/0/id").asText()).isEqualTo("SomaTest#soma()");
+        assertThat(fim.at("/arquivos/0/execucaoManual").isNull()).isTrue();
+
+        // Sem corpo: executa tudo
+        mvc.perform(post("/api/analises/{id}/execucoes", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.executandoTestes").value(false))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.selecao").isEmpty())
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.situacao").value("APROVADO"))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.testesExecutados").value(2))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.casos.length()").value(2));
+
+        // Apenas um teste
+        mvc.perform(post("/api/analises/{id}/execucoes", id).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arquivos\":[{\"indice\":0,\"testes\":[\"SomaTest#zero()\"]}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.selecao[0]").value("SomaTest#zero()"))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.testesExecutados").value(1))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.casos[0].nome").value("zero()"))
+                .andExpect(jsonPath("$.arquivos[0].execucaoManual.resultado.casos[0].status").value("PASSOU"))
+                // a execução original da análise é preservada
+                .andExpect(jsonPath("$.arquivos[0].execucao.testesExecutados").value(2));
+
+        mvc.perform(post("/api/analises/{id}/execucoes", id).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arquivos\":[{\"indice\":7}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("inexistente")));
+        mvc.perform(post("/api/analises/{id}/execucoes", id).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arquivos\":[{\"indice\":0,\"testes\":[\"a\\nb\"]}]}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/analises/{id}/execucoes", "nao-existe")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void naoExecutaTestesDeAnaliseEmAndamento() throws Exception {
+        ia.atrasoMs = 30_000;
+        String id = criar();
+        mvc.perform(post("/api/analises/{id}/execucoes", id))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("terminar")));
+        mvc.perform(post("/api/analises/{id}/cancelar", id)).andExpect(status().isAccepted());
+        aguardar(id);
+    }
+
     private String criar() throws Exception {
         MvcResult r = mvc.perform(post("/api/analises").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"codigo\":" + json.writeValueAsString(CODIGO) + ",\"linguagem\":\"java\"}"))

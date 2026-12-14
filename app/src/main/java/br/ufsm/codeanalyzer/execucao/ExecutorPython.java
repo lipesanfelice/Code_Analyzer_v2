@@ -72,7 +72,8 @@ public class ExecutorPython implements ExecutorTestes {
     }
 
     @Override
-    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste) {
+    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste,
+                                      List<String> selecao) {
         String python = interpretador.obter();
         if (python == null) {
             return ResultadoExecucao.naoExecutado("Python com pytest não está instalado neste servidor.");
@@ -97,8 +98,11 @@ public class ExecutorPython implements ExecutorTestes {
             if (medirCobertura) {
                 comando.addAll(List.of("coverage", "run", "--branch", "--data-file=.coverage", "-m"));
             }
-            comando.addAll(List.of("pytest", relativoTeste, "-p", "no:cacheprovider", "--color=no",
-                    "-o", "console_output_style=classic", "--junitxml=" + relatorio, "-rfE"));
+            comando.add("pytest");
+            // Os ids dos casos são node ids do pytest ("arquivo::Classe::teste")
+            comando.addAll(selecao.isEmpty() ? List.of(relativoTeste) : selecao);
+            comando.addAll(List.of("--rootdir=" + diretorio.toAbsolutePath(), "-p", "no:cacheprovider", "--color=no",
+                    "-o", "console_output_style=classic", "-o", "junit_family=xunit2", "--junitxml=" + relatorio, "-rfE"));
             String pythonPath = diretorio.resolve(alvo.diretorio()).toAbsolutePath() + File.pathSeparator + diretorio.toAbsolutePath();
             ProcessoExterno.Saida saida = ProcessoExterno.executar(comando, diretorio, Map.of("PYTHONPATH", pythonPath),
                     config.timeout(), config.maxSaidaCaracteres());
@@ -117,10 +121,34 @@ public class ExecutorPython implements ExecutorTestes {
                 default -> Situacao.ERRO_COMPILACAO;
             };
             String texto = saida.codigoSaida() == 5 ? "Nenhum teste foi encontrado (funções devem começar com test_).\n" + saida.texto() : saida.texto();
-            return new ResultadoExecucao(situacao, texto, executados, falhas, cobertura);
+            if (saida.codigoSaida() == 4 && !selecao.isEmpty()) {
+                situacao = Situacao.REPROVADO; // node id inexistente
+                texto = "Algum dos testes selecionados não foi encontrado.\n" + saida.texto();
+            }
+            return new ResultadoExecucao(situacao, texto, executados, falhas, cobertura,
+                    casos(RelatorioJunit.casos(relatorio), relativoTeste));
         } catch (IOException e) {
             return ResultadoExecucao.naoExecutado("Falha ao preparar a execução: " + e.getMessage());
         }
+    }
+
+    /**
+     * Converte os casos do relatório. O {@code classname} do pytest é o caminho do módulo com
+     * pontos seguido das classes; o id é o node id ({@code pasta/test_x.py::Classe::test_y[param]}).
+     */
+    static List<CasoTeste> casos(List<RelatorioJunit.Caso> relatorio, String relativoTeste) {
+        String modulo = relativoTeste.replaceFirst("\\.py$", "").replace('/', '.');
+        List<CasoTeste> r = new ArrayList<>();
+        for (RelatorioJunit.Caso c : relatorio) {
+            String classes = "";
+            if (c.classe().startsWith(modulo + ".")) {
+                classes = c.classe().substring(modulo.length() + 1);
+            }
+            String id = relativoTeste + "::" + (classes.isEmpty() ? "" : classes.replace(".", "::") + "::") + c.nome();
+            r.add(new CasoTeste(id, c.nome(), classes.replace(".", " › "), c.status(),
+                    c.segundos() == null ? null : c.segundos() * 1000, c.mensagem()));
+        }
+        return r;
     }
 
     private Cobertura lerCobertura(String python, Path diretorio, Path arquivoAlvo) {

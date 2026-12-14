@@ -72,7 +72,8 @@ public class ExecutorJava implements ExecutorTestes {
     }
 
     @Override
-    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste) {
+    public ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste,
+                                      List<String> selecao) {
         FerramentasJava.Ferramentas f = ferramentas.obter();
         if (f == null || ToolProvider.getSystemJavaCompiler() == null) {
             return ResultadoExecucao.naoExecutado("Compilador Java (JDK) ou JARs do JUnit indisponíveis neste servidor.");
@@ -119,7 +120,7 @@ public class ExecutorJava implements ExecutorTestes {
             List<Path> classpathExecucao = new ArrayList<>(List.of(classesTeste, classes));
             classpathExecucao.addAll(f.bibliotecas());
             String fqn = (pacoteTeste == null ? "" : pacoteTeste + ".") + classeTeste;
-            List<String> comando = List.of(
+            List<String> comando = new ArrayList<>(List.of(
                     f.java().toString(),
                     "-Xmx512m",
                     "-XX:+EnableDynamicAgentLoading",
@@ -129,12 +130,17 @@ public class ExecutorJava implements ExecutorTestes {
                     "-jar", f.junitConsole().toString(),
                     "execute",
                     "--class-path", juntar(classpathExecucao),
-                    "--select-class", fqn,
                     "--reports-dir", relatorios.toString(),
                     "--disable-banner",
                     "--disable-ansi-colors",
                     "--details=tree",
-                    "--details-theme=ascii");
+                    "--details-theme=ascii"));
+            if (selecao.isEmpty()) {
+                comando.addAll(List.of("--select-class", fqn));
+            } else {
+                // O id de cada caso é "classe#metodo(tipos)", exatamente o formato do seletor do JUnit
+                selecao.forEach(id -> comando.addAll(List.of("--select-method", id)));
+            }
             ProcessoExterno.Saida saida = ProcessoExterno.executar(comando, diretorio, Map.of(),
                     config.timeout(), config.maxSaidaCaracteres());
             if (saida.tempoEsgotado()) {
@@ -150,18 +156,55 @@ public class ExecutorJava implements ExecutorTestes {
                         "O JUnit terminou sem gerar relatório (o código chamou System.exit?).\n" + saida.texto(),
                         null, null, cobertura);
             }
+            List<CasoTeste> casos = casos(RelatorioJunit.casos(relatorios));
             int executados = contagem.get().executados();
             int falhas = contagem.get().falhas();
             if (executados == 0) {
-                return new ResultadoExecucao(Situacao.REPROVADO,
-                        "Nenhum teste foi encontrado na classe " + fqn + " (faltou @Test?).\n" + saida.texto(),
-                        0, 0, cobertura);
+                String motivo = selecao.isEmpty()
+                        ? "Nenhum teste foi encontrado na classe " + fqn + " (faltou @Test?).\n"
+                        : "Nenhum dos testes selecionados foi encontrado.\n";
+                return new ResultadoExecucao(Situacao.REPROVADO, motivo + saida.texto(), 0, 0, cobertura, casos);
             }
             Situacao situacao = falhas == 0 && saida.codigoSaida() == 0 ? Situacao.APROVADO : Situacao.REPROVADO;
-            return new ResultadoExecucao(situacao, saida.texto(), executados, falhas, cobertura);
+            return new ResultadoExecucao(situacao, saida.texto(), executados, falhas, cobertura, casos);
         } catch (IOException e) {
             return ResultadoExecucao.naoExecutado("Falha ao preparar a execução: " + e.getMessage());
         }
+    }
+
+    // ------------------------------------------------------------------ casos de teste
+
+    private static final java.util.regex.Pattern INVOCACAO = java.util.regex.Pattern.compile("\\[\\d+]$");
+
+    /**
+     * Converte os casos do relatório do JUnit. O id é {@code classe#metodo(tipos)}: o sufixo
+     * {@code [n]} das invocações de testes parametrizados é removido, pois o JUnit seleciona o método.
+     */
+    static List<CasoTeste> casos(List<RelatorioJunit.Caso> relatorio) {
+        List<CasoTeste> r = new ArrayList<>();
+        for (RelatorioJunit.Caso c : relatorio) {
+            String metodo = INVOCACAO.matcher(c.nome()).replaceFirst("");
+            String classe = c.classe();
+            String grupo = classe.substring(classe.lastIndexOf('.') + 1).replace("$", " › ");
+            r.add(new CasoTeste(classe + "#" + metodo, nomeExibido(c), grupo, c.status(),
+                    c.segundos() == null ? null : c.segundos() * 1000, c.mensagem()));
+        }
+        return r;
+    }
+
+    /** Usa o {@code @DisplayName} registrado pelo JUnit na saída do caso, quando existe. */
+    private static String nomeExibido(RelatorioJunit.Caso c) {
+        String saida = c.saidaSistema() == null ? "" : c.saidaSistema();
+        for (String linha : saida.split("\n")) {
+            if (linha.startsWith("display-name: ")) {
+                String[] partes = linha.substring("display-name: ".length()).strip().split(" > ");
+                if (INVOCACAO.matcher(c.nome()).find() && partes.length >= 2) {
+                    return partes[partes.length - 2] + " " + partes[partes.length - 1];
+                }
+                return partes[partes.length - 1];
+            }
+        }
+        return c.nome();
     }
 
     // ------------------------------------------------------------------ compilação

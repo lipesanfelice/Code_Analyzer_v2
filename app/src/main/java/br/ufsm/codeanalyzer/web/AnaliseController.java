@@ -2,6 +2,7 @@ package br.ufsm.codeanalyzer.web;
 
 import br.ufsm.codeanalyzer.analise.Analise;
 import br.ufsm.codeanalyzer.analise.AnaliseDto;
+import br.ufsm.codeanalyzer.analise.ExecucaoTestes;
 import br.ufsm.codeanalyzer.analise.ExportadorRelatorio;
 import br.ufsm.codeanalyzer.analise.GerenciadorAnalises;
 import br.ufsm.codeanalyzer.entrada.EntradaInvalidaException;
@@ -38,6 +39,7 @@ import java.nio.charset.StandardCharsets;
  *   <li>{@code GET /api/analises/{id}/eventos} — progresso em tempo real (Server-Sent Events)</li>
  *   <li>{@code POST /api/analises/{id}/cancelar} — cancela a análise</li>
  *   <li>{@code GET /api/analises/{id}/download} — testes gerados + relatório (.zip)</li>
+ *   <li>{@code POST /api/analises/{id}/execucoes} — executa novamente todos os testes ou só os escolhidos</li>
  * </ul>
  */
 @RestController
@@ -46,10 +48,12 @@ public class AnaliseController {
 
     private final GerenciadorAnalises gerenciador;
     private final LeitorEntrada leitor;
+    private final ExecucaoTestes execucaoTestes;
 
-    public AnaliseController(GerenciadorAnalises gerenciador, LeitorEntrada leitor) {
+    public AnaliseController(GerenciadorAnalises gerenciador, LeitorEntrada leitor, ExecucaoTestes execucaoTestes) {
         this.gerenciador = gerenciador;
         this.leitor = leitor;
+        this.execucaoTestes = execucaoTestes;
     }
 
     /** Requisição JSON para código colado (útil para integrar com scripts e pipelines de CI). */
@@ -120,6 +124,24 @@ public class AnaliseController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A análise já foi encerrada.");
         }
         return ResponseEntity.accepted().body(analise.paraDto());
+    }
+
+    /**
+     * Pedido de execução: {@code {"arquivos": [{"indice": 0, "testes": ["id", ...]}]}}. Sem
+     * {@code arquivos} (ou corpo vazio) executa tudo; {@code testes} vazio executa o arquivo inteiro.
+     */
+    public record ExecucaoRequest(java.util.List<ExecucaoTestes.Pedido> arquivos) {
+    }
+
+    @PostMapping("/{id}/execucoes")
+    public AnaliseDto executarTestes(@PathVariable String id, @RequestBody(required = false) ExecucaoRequest req) {
+        Analise analise = buscar(id);
+        try {
+            execucaoTestes.executar(analise, req == null ? null : req.arquivos());
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
+        return analise.paraDto();
     }
 
     @GetMapping("/{id}/download")

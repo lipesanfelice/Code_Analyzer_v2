@@ -55,6 +55,8 @@ Tudo acontece em segundo plano: a interface acompanha o progresso **em tempo rea
 - 📊 **Cobertura** de linhas, ramos e métodos, com o código **colorido linha a linha** (coberta, parcial, não coberta)
 - 📝 **Análise de riscos** e **explicação** de cada teste, em português
 - ⚡ Progresso em **tempo real**, cancelamento e resultados acessíveis por link
+- ▶️ Aba **Executar testes**: rode novamente **todos os testes** ou **apenas os escolhidos**, e veja o resultado
+  de cada teste (passou, falhou, ignorado), a duração, a mensagem de falha, a saída do terminal e a cobertura
 - 📦 Download de um **.zip** com os testes na estrutura de pastas do projeto e um `RELATORIO.md`
 - 🔌 **Vários provedores de IA**: Groq, OpenAI, Gemini, OpenRouter, Ollama (local) ou qualquer API compatível com OpenAI
 - 🛡️ Proteções contra *zip slip*, *zip bomb*, arquivos binários, laços infinitos e vazamento de segredos para o código executado
@@ -75,8 +77,40 @@ A página inicial mostra quais linguagens são executadas no servidor em uso.
 
 ## ▶️ Como executar
 
-**Requisitos:** JDK 21 (o Gradle baixa automaticamente, se necessário) e uma chave de API de um provedor de IA.
-A [Groq](https://console.groq.com/keys) oferece uma chave gratuita.
+### Instalação rápida (recomendado)
+
+Dois executáveis na raiz do projeto fazem tudo:
+
+| | Windows | Linux / macOS |
+|---|---|---|
+| **1. Instalar** (uma vez) | dê dois cliques em `instalar.bat` | `./instalar.sh` |
+| **2. Abrir o programa** | dê dois cliques em `iniciar.bat` | `./iniciar.sh` |
+
+O **instalador** verifica o que já existe na máquina e instala apenas o que falta:
+
+| Ferramenta | Para quê | Como é instalada |
+|---|---|---|
+| JDK 21 (Eclipse Temurin) | servidor e testes Java | baixada para `.ferramentas/jdk` |
+| Python 3 + pytest + coverage.py | testes Python | Python pelo sistema (winget/apt/dnf/pacman/zypper/Homebrew); pytest e coverage em `.ferramentas/python` |
+| Node.js 22 | testes JavaScript | baixado para `.ferramentas/node` |
+| Go | testes Go | baixado para `.ferramentas/go` |
+
+Os downloads vêm dos sites oficiais e têm o **checksum SHA-256 conferido**. Tudo fica dentro da pasta
+`.ferramentas/` do projeto: não é preciso ser administrador (exceto para instalar o Python, se ele não existir)
+e, para desinstalar, basta apagar a pasta. Ao final, o instalador compila o programa e pede a **chave da API da
+IA** (a [Groq](https://console.groq.com/keys) oferece uma gratuita), que fica salva no arquivo `.env`.
+
+O **inicializador** coloca essas ferramentas no `PATH`, mostra quais linguagens serão executadas, recompila o
+programa se o código mudou, inicia o servidor (se a porta 8080 estiver ocupada, usa a próxima livre) e abre o
+navegador. Para encerrar, pressione **Ctrl+C** (ou feche a janela, no Windows).
+
+Opções: `instalar.sh --sim` (sem perguntas), `--sem-chave`, `--sem-compilar`;
+`iniciar.sh --porta 9090`, `--sem-navegador`. No Windows: `instalar.bat -Sim`, `iniciar.bat -Porta 9090 -SemNavegador`.
+
+### Instalação manual
+
+**Requisitos:** JDK 21 e uma chave de API de um provedor de IA. Para executar testes de Python, JavaScript ou Go,
+instale também as ferramentas correspondentes (`pip install pytest coverage`, Node.js 22, Go).
 
 ```bash
 # Linux / macOS
@@ -88,17 +122,14 @@ $env:IA_API_KEY="sua-chave"
 .\gradlew.bat bootRun
 ```
 
-Acesse **http://localhost:8080**.
-
-Para gerar e executar o JAR:
+Acesse **http://localhost:8080**. Para gerar e executar o JAR:
 
 ```bash
 ./gradlew bootJar
 java -jar app/build/libs/code-analyzer.jar
 ```
 
-Para executar testes de Python, JavaScript ou Go, instale as ferramentas correspondentes
-(`pip install pytest coverage`, Node.js 22, Go). O log de inicialização informa o que foi detectado.
+O log de inicialização informa quais ferramentas foram detectadas.
 
 ### Docker
 
@@ -113,7 +144,16 @@ docker run -p 8080:8080 -e IA_API_KEY="sua-chave" code-analyzer
 
 ## ⚙️ Configuração
 
-Todas as opções podem ser definidas por variáveis de ambiente (veja `app/src/main/resources/application.yml`).
+Todas as opções podem ser definidas por variáveis de ambiente (veja `app/src/main/resources/application.yml`)
+ou no arquivo **`.env`** na raiz do projeto, um `NOME=valor` por linha (ele não é versionado). Variáveis de
+ambiente têm prioridade sobre o `.env`.
+
+```properties
+# .env
+IA_PROVEDOR=groq
+IA_API_KEY=sua-chave
+IA_MODELO=llama-3.3-70b-versatile
+```
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -157,6 +197,7 @@ com a mensagem em português no campo `detail`.
 | `GET /api/analises/{id}/eventos` | Progresso em tempo real (Server-Sent Events, com retomada via `Last-Event-ID`) |
 | `POST /api/analises/{id}/cancelar` | Cancela a análise |
 | `GET /api/analises/{id}/download` | `.zip` com os testes gerados e o `RELATORIO.md` |
+| `POST /api/analises/{id}/execucoes` | Executa de novo os testes de uma análise concluída: todos, ou só os escolhidos (sem usar a IA) |
 
 ```bash
 # Envia um projeto e acompanha
@@ -167,7 +208,18 @@ curl -N http://localhost:8080/api/analises/<id>/eventos
 curl -H 'Content-Type: application/json' \
      -d '{"codigo": "public class Soma { int somar(int a, int b) { return a + b; } }", "linguagem": "java"}' \
      http://localhost:8080/api/analises
+
+# Executa de novo todos os testes...
+curl -X POST http://localhost:8080/api/analises/<id>/execucoes
+# ...ou apenas alguns (os ids estão em arquivos[i].execucao.casos[j].id)
+curl -H 'Content-Type: application/json' \
+     -d '{"arquivos": [{"indice": 0, "testes": ["SomaTest#somaPositivos()"]}]}' \
+     http://localhost:8080/api/analises/<id>/execucoes
 ```
+
+Cada execução devolve o resultado **por caso de teste** (`casos`: id, nome, grupo, status, duração e mensagem).
+O id identifica o teste na ferramenta de cada linguagem: `Classe#metodo()` no JUnit, o *node id* do pytest
+(`pasta/test_x.py::Classe::test_y`), o nome completo no `node:test` (`describe` + teste) e o nome da função em Go.
 
 ---
 
@@ -196,6 +248,9 @@ app/src/main/java/br/ufsm/codeanalyzer
 └── config/       configurações (application.yml)
 app/src/main/resources/static   interface web (index.html, app.js, estilo.css)
 app/src/test/java               testes unitários e de integração
+instalar.sh / instalar.bat      instalador das ferramentas (JDK, Python, Node.js, Go) e compilação
+iniciar.sh / iniciar.bat        inicializador do servidor
+scripts/                        implementação dos scripts (bash e PowerShell)
 ```
 
 ---
@@ -236,12 +291,20 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
   isoladamente; nesse caso os testes são gerados e explicados, e a execução é marcada como
   “código não compila isoladamente”.
 - A qualidade dos testes depende do modelo de IA escolhido.
+- Na aba **Executar testes**, subtestes (`t.Run` em Go, `t.test` no `node:test`) e invocações de testes
+  parametrizados do JUnit são selecionados junto com o teste que os contém. No `node:test`, selecionar um teste
+  também executa outros com exatamente o mesmo nome em outros `describe`.
+- Os instaladores foram testados em Linux (Ubuntu); os scripts do Windows e do macOS seguem a mesma lógica, mas
+  ainda precisam ser validados nessas plataformas.
 - Os resultados ficam em memória e expiram após `JOBS_TEMPO_DE_VIDA` (ou ao reiniciar a aplicação).
 
 ---
 
 ## 🗒️ Histórico
 
+- **v2.2** — aba **Executar testes** (todos ou apenas os selecionados, com resultado, duração e mensagem de cada
+  teste, nas quatro linguagens); executáveis de **instalação** e **inicialização** para Windows, Linux e macOS;
+  configuração pelo arquivo `.env`; lista de casos de teste no relatório.
 - **v2.1** — reescrita da arquitetura: o pipeline passa a rodar inteiro dentro da aplicação (sem depender de um
   repositório externo de workflows, SonarCloud ou Codecov); execução real dos testes com JaCoCo em Java e suporte
   a Python, JavaScript e Go; auto-healing completo; progresso em tempo real; nova interface; múltiplos provedores

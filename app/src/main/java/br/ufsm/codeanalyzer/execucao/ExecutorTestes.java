@@ -5,6 +5,7 @@ import br.ufsm.codeanalyzer.entrada.EntradaProjeto;
 import br.ufsm.codeanalyzer.linguagem.Linguagem;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /** Compila/executa testes gerados para uma linguagem. */
 public interface ExecutorTestes {
@@ -22,6 +23,11 @@ public interface ExecutorTestes {
     /** Ferramenta usada (exibida na interface), ex.: "JUnit 5 + JaCoCo". */
     String ferramenta();
 
+    /** Executa todos os testes do arquivo. */
+    default ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste) {
+        return executar(diretorio, projeto, alvo, codigoTeste, List.of());
+    }
+
     /**
      * Executa o teste.
      *
@@ -29,6 +35,8 @@ public interface ExecutorTestes {
      * @param projeto     todos os arquivos enviados
      * @param alvo        arquivo testado
      * @param codigoTeste código do teste gerado
+     * @param selecao     ids ({@link CasoTeste#id()}) dos testes a executar; vazio executa todos
      */
-    ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste);
+    ResultadoExecucao executar(Path diretorio, EntradaProjeto projeto, ArquivoFonte alvo, String codigoTeste,
+                               List<String> selecao);
 }
