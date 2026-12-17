@@ -1159,6 +1159,10 @@ function painelExecucao(painel, arq) {
     <p class="discreto pequeno">Quando uma tentativa falha, a saída do terminal é enviada à IA para corrigir o teste. A melhor versão é mantida.</p>`
     : `<pre class="saida">${esc(e.saida)}</pre>`;
   const casos = e.casos?.length ? `<h3>Casos de teste</h3>${tabelaCasos(e.casos.map(c => ({ ...c, rodada: 'analise' })), null)}` : '';
+  if (e.situacao === 'FONTE_NAO_COMPILA') {
+    painel.innerHTML = blocoFonteNaoCompila(e.saida);
+    return;
+  }
   painel.innerHTML = `<p><span class="selo ${classe}">${esc(rotulo)}</span> ${esc(e.resumo)}</p>${casos}${tentativas}`;
 }
 
@@ -1191,7 +1195,18 @@ function casosDoArquivo(arq) {
 }
 
 function arquivoExecutavel(arq) {
-  return Boolean(arq.codigoTeste && arq.execucao && arq.execucao.situacao !== 'NAO_EXECUTADO');
+  return Boolean(arq.codigoTeste && arq.execucao
+    && !['NAO_EXECUTADO', 'FONTE_NAO_COMPILA'].includes(arq.execucao.situacao));
+}
+
+/** Quando o próprio código enviado não compila, explica o motivo e mostra os erros do compilador. */
+function blocoFonteNaoCompila(saida) {
+  const erros = String(saida || '').replace(/^O código enviado não compila[^\n]*\n/, '').trim();
+  return `<div class="alerta alerta-aviso"><strong>Os testes não foram executados porque o código enviado não compila sozinho.</strong>
+      Isso costuma acontecer quando ele usa outras classes do projeto ou bibliotecas externas que não foram enviadas.
+      Envie o projeto inteiro em .zip ou cole junto as classes de que ele depende. Os testes gerados continuam disponíveis
+      na aba “Testes gerados”.</div>
+    ${erros ? `<h3>Erros do compilador</h3><pre class="saida">${esc(erros)}</pre>` : ''}`;
 }
 
 /** Tabela de casos; com {@code indice} as linhas ganham caixas de seleção. */
@@ -1239,7 +1254,9 @@ function renderizarExecucao(a) {
     agendarAtualizacao(1500);
   } else if (!estado.executando) {
     const ultima = a.arquivos.map(x => x.execucaoManual?.executadaEm).filter(Boolean).sort().pop();
-    $('#execucao-status').textContent = ultima ? `Última execução às ${hora(ultima)}.` : 'Os resultados abaixo são da análise. Execute para atualizá-los.';
+    $('#execucao-status').textContent = !a.arquivos.some(arquivoExecutavel)
+      ? 'Nenhum arquivo pode ser executado; o motivo aparece em cada arquivo abaixo.'
+      : ultima ? `Última execução às ${hora(ultima)}.` : 'Os resultados abaixo são da análise. Execute para atualizá-los.';
   }
   aplicarFiltro();
   atualizarSelecaoUi();
@@ -1288,6 +1305,10 @@ function criarCartaoExecucao(arq) {
     <div class="exec-corpo"></div>`;
 
   const corpo = $('.exec-corpo', cartao);
+  if (!executavel && arq.execucao?.situacao === 'FONTE_NAO_COMPILA') {
+    corpo.innerHTML = blocoFonteNaoCompila(arq.execucao.saida);
+    return cartao;
+  }
   if (!executavel) {
     corpo.innerHTML = `<p class="vazio">${esc(arq.execucao?.resumo
       ? 'Não é possível executar: ' + arq.execucao.resumo + '.'

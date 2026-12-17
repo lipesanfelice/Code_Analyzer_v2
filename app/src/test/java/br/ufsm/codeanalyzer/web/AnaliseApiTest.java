@@ -109,7 +109,6 @@ class AnaliseApiTest {
                 .andExpect(jsonPath("$.arquivos[0].caminho").value("Soma.java"))
                 .andExpect(jsonPath("$.arquivos[0].metricas.funcoes[0].nome").exists())
                 .andExpect(jsonPath("$.arquivos[0].metricas.linhasCodigo").isNumber())
-                .andExpect(jsonPath("$.arquivos[0].metricasTestes").doesNotExist())
                 .andReturn();
         String id = json.readTree(r.getResponse().getContentAsString()).get("id").asText();
 

@@ -14,15 +14,10 @@ import org.jacoco.core.analysis.ISourceFileCoverage;
 import org.jacoco.core.tools.ExecFileLoader;
 import org.springframework.stereotype.Component;
 
-import javax.tools.Diagnostic;
-import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileObject;
-import javax.tools.StandardJavaFileManager;
-import javax.tools.ToolProvider;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,6 +26,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 
 /**
  * Executa testes JUnit 5 gerados para código Java.
@@ -246,8 +247,12 @@ public class ExecutorJava implements ExecutorTestes {
                 sb.append("… (mais erros omitidos)\n");
                 break;
             }
-            String arquivo = d.getSource() == null ? "?" : relativo(dirFontes, d.getSource().toUri().getPath());
-            sb.append(arquivo).append(':').append(d.getLineNumber()).append(": erro: ")
+            String arquivo = d.getSource() == null ? "?" : relativo(dirFontes, d.getSource().toUri());
+            sb.append(arquivo).append(':').append(d.getLineNumber());
+            if (d.getColumnNumber() > 0) {
+                sb.append(':').append(d.getColumnNumber());
+            }
+            sb.append(": erro: ")
                     .append(d.getMessage(Locale.ROOT)).append('\n');
             linhaDoErro(d).ifPresent(l -> sb.append("    ").append(l.strip()).append('\n'));
         }
@@ -270,11 +275,12 @@ public class ExecutorJava implements ExecutorTestes {
         }
     }
 
-    private static String relativo(Path base, String caminhoAbsoluto) {
+    /** Caminho do arquivo relativo à pasta das fontes; pela URI, que no Windows vira C:\\... corretamente. */
+    private static String relativo(Path base, URI arquivo) {
         try {
-            return base.toAbsolutePath().relativize(Path.of(caminhoAbsoluto).toAbsolutePath()).toString().replace('\\', '/');
+            return base.toAbsolutePath().relativize(Path.of(arquivo).toAbsolutePath()).toString().replace('\\', '/');
         } catch (RuntimeException e) {
-            return caminhoAbsoluto;
+            return arquivo.getPath();
         }
     }
 
