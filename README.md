@@ -54,6 +54,10 @@ Tudo acontece em segundo plano: a interface acompanha o progresso **em tempo rea
 - 🔁 **Auto-healing**: correção automática dos testes que falham, guiada pela saída do compilador/terminal
 - 📊 **Cobertura** de linhas, ramos e métodos, com o código **colorido linha a linha** (coberta, parcial, não coberta)
 - 📝 **Análise de riscos** e **explicação** de cada teste, em português
+- 📈 Aba **Métricas** com gráficos de métricas de software de cada arquivo, calculadas sem IA e em todas as
+  linguagens: linhas de código, complexidade ciclomática por função, aninhamento, parâmetros, Halstead
+  (volume, dificuldade, esforço, bugs estimados), índice de manutenibilidade e, quando há cobertura, o gráfico
+  **complexidade × cobertura** com o risco CRAP de cada função
 - ⚡ Progresso em **tempo real**, cancelamento e resultados acessíveis por link
 - ▶️ Aba **Executar testes**: rode novamente **todos os testes** ou **apenas os escolhidos**, e veja o resultado
   de cada teste (passou, falhou, ignorado), a duração, a mensagem de falha, a saída do terminal e a cobertura
@@ -150,8 +154,8 @@ Para publicar uma versão nova, crie uma tag: o workflow `.github/workflows/rele
 monta `code-analyzer.zip` e `code-analyzer.tar.gz` e os publica.
 
 ```bash
-git tag v2.4.0
-git push origin v2.4.0
+git tag v2.5.0
+git push origin v2.5.0
 ```
 
 Enquanto não houver nenhuma versão publicada, o comando baixa o código-fonte da `main` e o compila durante a
@@ -284,7 +288,7 @@ com a mensagem em português no campo `detail`.
 |---|---|
 | `GET /api/info` | Versão, IA configurada, linguagens executáveis e limites |
 | `POST /api/analises` | Cria uma análise (`multipart/form-data` com `arquivo` **ou** `codigo` + `linguagem` [+ `nome`]; ou JSON) → `202 Accepted` |
-| `GET /api/analises/{id}` | Estado e resultados (análise, testes, execução, cobertura, explicação) |
+| `GET /api/analises/{id}` | Estado e resultados (análise, testes, execução, cobertura, explicação e métricas) |
 | `GET /api/analises/{id}/eventos` | Progresso em tempo real (Server-Sent Events, com retomada via `Last-Event-ID`) |
 | `POST /api/analises/{id}/cancelar` | Cancela a análise |
 | `GET /api/analises/{id}/download` | `.zip` com os testes gerados e o `RELATORIO.md` |
@@ -335,6 +339,7 @@ app/src/main/java/br/ufsm/codeanalyzer
 ├── execucao/     executores de teste por linguagem, cobertura e processos com tempo limite
 ├── ia/           cliente HTTP da IA (API nativa do Ollama e API compatível com a OpenAI)
 ├── linguagem/    linguagens suportadas e convenções de nomes de testes
+├── metricas/     métricas de software (linhas, complexidade, Halstead, manutenibilidade)
 ├── web/          API REST, eventos em tempo real (SSE) e tratamento de erros
 └── config/       configurações (application.yml)
 app/src/main/resources/static   interface web (index.html, app.js, estilo.css)
@@ -387,6 +392,9 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 - Na aba **Executar testes**, subtestes (`t.Run` em Go, `t.test` no `node:test`) e invocações de testes
   parametrizados do JUnit são selecionados junto com o teste que os contém. No `node:test`, selecionar um teste
   também executa outros com exatamente o mesmo nome em outros `describe`.
+- As métricas vêm de uma análise estática do texto (sem compilar): funções, decisões e operadores são
+  reconhecidos por regras de cada linguagem, então os números são aproximações, bons para comparar funções e
+  arquivos, mas podem diferir um pouco dos de ferramentas como SonarQube ou radon.
 - Os instaladores foram testados em Linux (Ubuntu); os scripts do Windows e do macOS seguem a mesma lógica, mas
   ainda precisam ser validados nessas plataformas.
 - Os resultados ficam em memória e expiram após `JOBS_TEMPO_DE_VIDA` (ou ao reiniciar a aplicação).
@@ -395,6 +403,9 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 
 ## 🗒️ Histórico
 
+- **v2.5** — aba **Métricas** em cada arquivo, com indicadores, composição das linhas, complexidade ciclomática
+  por função, dispersão complexidade × cobertura (CRAP), Halstead, números dos testes gerados e tabela de
+  funções; as métricas também entram no `RELATORIO.md` e na API (`arquivos[i].metricas`).
 - **v2.4** — instalação com **um único comando** (sem Git), que baixa a versão pronta, instala tudo e abre o
   programa; atalho “Code Analyzer” na Área de Trabalho/menu; o `iniciar` instala sozinho na primeira vez;
   publicação automática do pacote pronto em Releases.

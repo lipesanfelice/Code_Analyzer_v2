@@ -3,6 +3,8 @@ package br.ufsm.codeanalyzer.analise;
 import br.ufsm.codeanalyzer.execucao.CasoTeste;
 import br.ufsm.codeanalyzer.execucao.Cobertura;
 import br.ufsm.codeanalyzer.execucao.Situacao;
+import br.ufsm.codeanalyzer.metricas.MetricasCodigo;
+import br.ufsm.codeanalyzer.metricas.MetricasTestes;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -96,6 +99,7 @@ public final class ExportadorRelatorio {
                 }
                 md.append("\n\n");
             }
+            metricas(md, a.metricas(), a.metricasTestes());
             if (a.analise() != null) {
                 md.append("### Análise do código\n\n").append(rebaixarTitulos(a.analise())).append("\n\n");
             }
@@ -130,6 +134,63 @@ public final class ExportadorRelatorio {
             analise.ignorados().forEach(i -> md.append("- ").append(i).append('\n'));
         }
         return md.toString();
+    }
+
+    private static void metricas(StringBuilder md, MetricasCodigo m, MetricasTestes t) {
+        if (m == null) {
+            return;
+        }
+        md.append("### Métricas\n\n| Métrica | Valor |\n|---|---|\n");
+        linha(md, "Linhas de código", m.linhasCodigo() + " (de " + m.linhasTotais() + "; " + m.linhasComentario()
+                + " de comentário, " + m.linhasEmBranco() + " em branco)");
+        linha(md, "Funções", String.valueOf(m.funcoes().size()));
+        linha(md, "Complexidade ciclomática", "média " + num(m.complexidadeMedia()) + ", máxima "
+                + m.complexidadeMaxima() + ", total " + m.complexidadeTotal());
+        linha(md, "Aninhamento máximo", String.valueOf(m.aninhamentoMaximo()));
+        if (m.indiceManutenibilidade() != null) {
+            linha(md, "Índice de manutenibilidade", num(m.indiceManutenibilidade()) + " de 100 ("
+                    + faixaManutenibilidade(m.indiceManutenibilidade()) + ")");
+        }
+        MetricasCodigo.Halstead h = m.halstead();
+        linha(md, "Halstead", "volume " + num(h.volume()) + ", dificuldade " + num(h.dificuldade())
+                + ", bugs estimados " + num(h.bugsEstimados()));
+        if (t != null) {
+            linha(md, "Testes", t.linhasCodigo() + " linhas de código, " + t.assercoes() + " asserções");
+        }
+        if (!m.funcoes().isEmpty()) {
+            md.append("\n| Função | Linha | Complexidade | Parâmetros | Aninhamento |\n|---|---|---|---|---|\n");
+            m.funcoes().stream()
+                    .sorted(Comparator.comparingInt(MetricasCodigo.Funcao::complexidade).reversed())
+                    .limit(10)
+                    .forEach(f -> md.append("| `").append(f.nome()).append("` | ").append(f.linhaInicio())
+                            .append(" | ").append(f.complexidade()).append(" (").append(faixaComplexidade(f.complexidade()))
+                            .append(") | ").append(f.parametros()).append(" | ").append(f.aninhamento()).append(" |\n"));
+            if (m.funcoes().size() > 10) {
+                md.append("\nAs 10 funções mais complexas de ").append(m.funcoes().size()).append(".\n");
+            }
+        }
+        md.append('\n');
+    }
+
+    private static void linha(StringBuilder md, String nome, String valor) {
+        md.append("| ").append(nome).append(" | ").append(valor).append(" |\n");
+    }
+
+    private static String num(double valor) {
+        return (valor == Math.rint(valor) ? String.valueOf((long) valor) : String.valueOf(valor)).replace('.', ',');
+    }
+
+    static String faixaComplexidade(int complexidade) {
+        if (complexidade <= 10) return "simples";
+        if (complexidade <= 20) return "moderada";
+        if (complexidade <= 50) return "alta";
+        return "muito alta";
+    }
+
+    static String faixaManutenibilidade(double indice) {
+        if (indice >= 20) return "boa";
+        if (indice >= 10) return "moderada";
+        return "baixa";
     }
 
     /** Os textos da IA usam "##"; dentro do relatório eles ficam abaixo de "###". */

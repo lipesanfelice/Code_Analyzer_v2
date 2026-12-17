@@ -727,6 +727,7 @@ function preencherCorpo(corpo, arq) {
   if (arq.erro) abas.push(['erro', 'Erro']);
   if (arq.codigoTeste) abas.push(['testes', 'Testes gerados']);
   if (arq.execucao?.cobertura) abas.push(['cobertura', 'Cobertura']);
+  if (arq.metricas) abas.push(['metricas', 'Métricas']);
   if (arq.explicacao) abas.push(['explicacao', 'Explicação']);
   if (arq.analise) abas.push(['analise', 'Análise do código']);
   if (arq.execucao) abas.push(['execucao', 'Execução']);
@@ -744,7 +745,7 @@ function preencherCorpo(corpo, arq) {
     if (montados.has(id)) return;
     montados.add(id);
     const painel = $(`[data-painel="${id}"]`, corpo);
-    ({ erro: painelErro, testes: painelTestes, cobertura: painelCobertura, explicacao: painelExplicacao,
+    ({ erro: painelErro, testes: painelTestes, cobertura: painelCobertura, metricas: painelMetricas, explicacao: painelExplicacao,
       analise: painelAnalise, execucao: painelExecucao })[id](painel, arq);
   };
   montar(ativa);
@@ -806,6 +807,337 @@ function painelCobertura(painel, arq) {
       <span class="legenda"><span><i style="background:#22c55e"></i>coberta</span><span><i style="background:#eab308"></i>parcial</span><span><i style="background:#ef4444"></i>não coberta</span></span>
     </div>
     ${blocoCodigo(arq.codigoFonte, c)}${metodos}`;
+}
+
+// ------------------------------------------------------------------ aba Métricas
+
+function numero(v, casas = 1) {
+  return v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas });
+}
+
+function faixaComplexidade(c) {
+  if (c <= 10) return ['simples', ''];
+  if (c <= 20) return ['moderada', 'selo-aviso'];
+  if (c <= 50) return ['alta', 'selo-erro'];
+  return ['muito alta', 'selo-erro'];
+}
+
+function faixaManutenibilidade(i) {
+  if (i >= 20) return ['boa', 'selo-ok'];
+  if (i >= 10) return ['moderada', 'selo-aviso'];
+  return ['baixa', 'selo-erro'];
+}
+
+/** Cobertura de cada função, pelas linhas cobertas, parciais (meio ponto) e não cobertas do seu trecho. */
+function coberturaPorFuncao(funcoes, c) {
+  if (!c) return new Map();
+  const tipo = new Map();
+  c.linhasCobertas.forEach(l => tipo.set(l, 1));
+  c.linhasParciais.forEach(l => tipo.set(l, 0.5));
+  c.linhasNaoCobertas.forEach(l => tipo.set(l, 0));
+  const resultado = new Map();
+  for (const f of funcoes) {
+    let soma = 0, total = 0;
+    for (let l = f.linhaInicio; l <= f.linhaFim; l++) {
+      if (tipo.has(l)) { soma += tipo.get(l); total++; }
+    }
+    if (total) resultado.set(f, soma / total);
+  }
+  return resultado;
+}
+
+/** CRAP (Change Risk Anti-Patterns): complexidade² × (1 − cobertura)³ + complexidade. Acima de 30 é risco. */
+function crap(complexidade, cobertura) {
+  return complexidade * complexidade * Math.pow(1 - cobertura, 3) + complexidade;
+}
+
+function dicaGrafico() {
+  let d = document.getElementById('dica-grafico');
+  if (!d) {
+    d = document.createElement('div');
+    d.id = 'dica-grafico';
+    d.className = 'dica-grafico';
+    d.setAttribute('role', 'tooltip');
+    d.hidden = true;
+    document.body.append(d);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') d.hidden = true; });
+    window.addEventListener('scroll', () => { d.hidden = true; }, { passive: true });
+  }
+  return d;
+}
+
+/** Liga uma dica (título + pares rótulo/valor) ao passar o mouse ou focar o elemento. */
+function ligarDica(alvo, titulo, linhas) {
+  const mostrar = (x, y) => {
+    const d = dicaGrafico();
+    const t = document.createElement('strong');
+    t.textContent = titulo;
+    d.replaceChildren(t, ...linhas.map(([rotulo, valor]) => {
+      const linha = document.createElement('div');
+      const r = document.createElement('span');
+      r.textContent = rotulo;
+      const v = document.createElement('b');
+      v.textContent = valor;
+      linha.append(r, v);
+      return linha;
+    }));
+    d.hidden = false;
+    const larg = d.offsetWidth, alt = d.offsetHeight;
+    d.style.left = Math.max(8, Math.min(x + 14, innerWidth - larg - 8)) + 'px';
+    d.style.top = (y + 16 + alt > innerHeight ? y - alt - 12 : y + 16) + 'px';
+  };
+  const esconder = () => { dicaGrafico().hidden = true; };
+  alvo.addEventListener('pointermove', e => mostrar(e.clientX, e.clientY));
+  alvo.addEventListener('pointerleave', esconder);
+  alvo.addEventListener('focus', () => {
+    const r = alvo.getBoundingClientRect();
+    mostrar(r.left + r.width / 2, r.top + r.height / 2);
+  });
+  alvo.addEventListener('blur', esconder);
+}
+
+function escalaBonita(maximo) {
+  const passo = maximo > 40 ? 10 : 5;
+  return { max: Math.max(passo * 2, Math.ceil(maximo / passo) * passo), passo };
+}
+
+function painelMetricas(painel, arq) {
+  const m = arq.metricas;
+  const cobertura = arq.execucaoManual?.resultado?.cobertura || arq.execucao?.cobertura;
+  const cobPorFuncao = coberturaPorFuncao(m.funcoes, cobertura);
+  const pctComentario = m.linhasCodigo + m.linhasComentario
+    ? Math.round(m.linhasComentario * 100 / (m.linhasCodigo + m.linhasComentario)) : 0;
+  const maiorFuncao = m.funcoes.reduce((a, f) => (!a || f.complexidade > a.complexidade ? f : a), null);
+  const [faixaMi, classeMi] = m.indiceManutenibilidade == null ? ['', ''] : faixaManutenibilidade(m.indiceManutenibilidade);
+
+  const bloco = (valor, rotulo, extra = '', dica = '') =>
+    `<div class="kpi" ${dica ? `title="${esc(dica)}"` : ''}><div class="kpi-valor">${valor}</div><div class="kpi-rotulo">${esc(rotulo)}</div>${extra ? `<div class="kpi-extra">${extra}</div>` : ''}</div>`;
+
+  const kpis = [
+    bloco(numero(m.linhasCodigo), 'linhas de código', `de ${numero(m.linhasTotais)} no arquivo`),
+    bloco(numero(m.funcoes.length), 'funções e métodos'),
+    bloco(numero(m.complexidadeMedia), 'complexidade média', 'por função',
+      'Complexidade ciclomática: 1 + número de decisões (if, laços, case, catch, && e ||, ternário).'),
+    bloco(numero(m.complexidadeMaxima), 'complexidade máxima',
+      maiorFuncao ? `<code title="${esc(maiorFuncao.nome)}">${esc(maiorFuncao.nome)}</code>` : ''),
+    m.indiceManutenibilidade == null ? '' : bloco(numero(m.indiceManutenibilidade), 'índice de manutenibilidade',
+      `<span class="selo ${classeMi}">${faixaMi}</span> de 0 a 100`,
+      'Fórmula do Visual Studio, a partir do volume de Halstead, da complexidade e das linhas: 20 ou mais é bom; de 10 a 19, moderado; abaixo de 10, baixo.'),
+    bloco(`${pctComentario}%`, 'de comentários', `${numero(m.linhasComentario)} linha(s)`),
+  ].join('');
+
+  painel.innerHTML = `<div class="kpis">${kpis}</div>
+    <section class="grafico" data-grafico="linhas"><h3>Composição das linhas</h3></section>
+    <section class="grafico" data-grafico="complexidade"><h3>Complexidade ciclomática por função</h3></section>
+    ${cobertura && cobPorFuncao.size ? '<section class="grafico" data-grafico="risco"><h3>Complexidade × cobertura dos testes</h3></section>' : ''}
+    <section class="grafico" data-grafico="halstead"><h3>Halstead</h3></section>
+    ${arq.metricasTestes ? '<section class="grafico" data-grafico="testes"><h3>Testes gerados</h3></section>' : ''}
+    ${m.funcoes.length ? '<section class="grafico" data-grafico="tabela"></section>' : ''}
+    <p class="discreto pequeno nota-metricas">Métricas calculadas por análise estática do texto, sem compilar o código: são aproximações para comparar funções e arquivos.</p>`;
+
+  graficoLinhas($('[data-grafico=linhas]', painel), m);
+  graficoComplexidade($('[data-grafico=complexidade]', painel), m, cobPorFuncao);
+  if (cobertura && cobPorFuncao.size) graficoRisco($('[data-grafico=risco]', painel), m, cobPorFuncao);
+  blocoHalstead($('[data-grafico=halstead]', painel), m.halstead);
+  if (arq.metricasTestes) blocoTestes($('[data-grafico=testes]', painel), arq, m);
+  if (m.funcoes.length) tabelaFuncoes($('[data-grafico=tabela]', painel), m, cobPorFuncao);
+}
+
+function graficoLinhas(secao, m) {
+  const partes = [
+    ['código', m.linhasCodigo, 1],
+    ['comentários', m.linhasComentario, 2],
+    ['em branco', m.linhasEmBranco, 3],
+  ];
+  const total = m.linhasTotais || 1;
+  const barra = document.createElement('div');
+  barra.className = 'segmentos';
+  for (const [rotulo, valor, serie] of partes) {
+    if (!valor) continue;
+    const pct = valor * 100 / total;
+    const seg = document.createElement('div');
+    seg.className = `segmento serie-${serie}`;
+    seg.style.flexGrow = valor;
+    seg.tabIndex = 0;
+    seg.setAttribute('aria-label', `${rotulo}: ${valor} linhas (${numero(pct, 0)}%)`);
+    const texto = document.createElement('span');
+    texto.textContent = `${numero(pct, 0)}%`;
+    seg.append(texto);
+    ligarDica(seg, rotulo[0].toUpperCase() + rotulo.slice(1), [['Linhas', numero(valor)], ['Do arquivo', `${numero(pct)}%`]]);
+    barra.append(seg);
+  }
+  const legenda = document.createElement('div');
+  legenda.className = 'legenda-grafico';
+  legenda.innerHTML = partes.map(([rotulo, valor, serie]) =>
+    `<span><i class="serie-${serie}"></i>${esc(rotulo)} <b>${numero(valor)}</b></span>`).join('');
+  secao.append(barra, legenda);
+}
+
+function graficoComplexidade(secao, m, cobPorFuncao) {
+  if (!m.funcoes.length) {
+    secao.insertAdjacentHTML('beforeend', '<p class="discreto">Nenhuma função ou método foi encontrado neste arquivo.</p>');
+    return;
+  }
+  const LIMITE = 10, MOSTRAR = 15;
+  const ordenadas = [...m.funcoes].sort((a, b) => b.complexidade - a.complexidade || a.linhaInicio - b.linhaInicio);
+  const visiveis = ordenadas.slice(0, MOSTRAR);
+  const { max, passo } = escalaBonita(Math.max(LIMITE + 2, visiveis[0].complexidade * 1.12));
+  const pos = v => `${v * 100 / max}%`;
+
+  secao.insertAdjacentHTML('beforeend', `<p class="discreto pequeno">Quantos caminhos independentes cada função tem.
+    Acima de ${LIMITE}, a função fica difícil de entender e de testar por completo.</p>`);
+  const grafico = document.createElement('div');
+  grafico.className = 'barras';
+  const area = document.createElement('div');
+  area.className = 'barras-area';
+  let grade = '';
+  for (let v = 0; v <= max; v += passo) grade += `<span class="grade" style="left:${pos(v)}"></span>`;
+  area.innerHTML = `<div class="barras-fundo" aria-hidden="true">${grade}<span class="referencia" style="left:${pos(LIMITE)}"><span>limite recomendado: ${LIMITE}</span></span></div>`;
+  for (const f of visiveis) {
+    const linha = document.createElement('div');
+    linha.className = 'barra-linha';
+    linha.tabIndex = 0;
+    linha.setAttribute('aria-label', `${f.nome}: complexidade ${f.complexidade}`);
+    linha.innerHTML = `<span class="barra-nome"><code>${esc(f.nome)}</code></span>
+      <span class="barra-trilho"><span class="barra-valor serie-1" style="width:${pos(f.complexidade)}"></span>
+      <span class="barra-numero" style="left:${pos(f.complexidade)}">${f.complexidade}</span></span>`;
+    const cob = cobPorFuncao.get(f);
+    ligarDica(linha, f.nome, [
+      ['Complexidade', `${f.complexidade} (${faixaComplexidade(f.complexidade)[0]})`],
+      ['Linhas', `${f.linhaInicio}–${f.linhaFim}`],
+      ['Parâmetros', String(f.parametros)],
+      ['Aninhamento', String(f.aninhamento)],
+      ...(cob === undefined ? [] : [['Cobertura', `${numero(cob * 100, 0)}%`]]),
+    ]);
+    area.append(linha);
+  }
+  const eixo = document.createElement('div');
+  eixo.className = 'barras-eixo';
+  let marcas = '';
+  for (let v = 0; v <= max; v += passo) marcas += `<span style="left:${pos(v)}">${v}</span>`;
+  eixo.innerHTML = `<div class="barras-marcas">${marcas}</div>`;
+  eixo.setAttribute('aria-hidden', 'true');
+  grafico.append(area, eixo);
+  secao.append(grafico);
+  if (ordenadas.length > MOSTRAR) {
+    secao.insertAdjacentHTML('beforeend', `<p class="discreto pequeno">Mostrando as ${MOSTRAR} mais complexas de ${ordenadas.length} funções; todas estão na tabela abaixo.</p>`);
+  }
+}
+
+function graficoRisco(secao, m, cobPorFuncao) {
+  const LIMITE = 10;
+  const L = 640, A = 300, me = 48, md = 20, mt = 16, mb = 42;
+  const pontos = m.funcoes.filter(f => cobPorFuncao.has(f)).map(f => {
+    const cob = cobPorFuncao.get(f);
+    return { f, cob, crap: crap(f.complexidade, cob) };
+  });
+  const { max, passo } = escalaBonita(Math.max(LIMITE + 2, ...pontos.map(p => p.f.complexidade * 1.1)));
+  const x = c => me + c * (L - me - md);
+  const y = v => mt + (1 - v / max) * (A - mt - mb);
+
+  // Funções no mesmo ponto viram um só marcador; a dica lista todas
+  const grupos = new Map();
+  for (const p of pontos) {
+    const chave = `${Math.round(p.cob * 100)}|${p.f.complexidade}`;
+    if (!grupos.has(chave)) grupos.set(chave, []);
+    grupos.get(chave).push(p);
+  }
+
+  let svg = '';
+  for (let v = 0; v <= max; v += passo) {
+    svg += `<line class="grade" x1="${me}" x2="${L - md}" y1="${y(v)}" y2="${y(v)}"/><text class="eixo" x="${me - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  }
+  for (let c = 0; c <= 100; c += 25) {
+    svg += `<text class="eixo" x="${x(c / 100)}" y="${A - mb + 18}" text-anchor="middle">${c}%</text>`;
+  }
+  svg += `<line class="eixo-base" x1="${me}" x2="${L - md}" y1="${y(0)}" y2="${y(0)}"/>`;
+  svg += `<line class="referencia" x1="${me}" x2="${L - md}" y1="${y(LIMITE)}" y2="${y(LIMITE)}"/>
+    <text class="referencia-texto" x="${L - md}" y="${y(LIMITE) - 6}" text-anchor="end">limite recomendado: ${LIMITE}</text>`;
+  svg += `<text class="eixo" x="${(me + L - md) / 2}" y="${A - 6}" text-anchor="middle">cobertura de linhas da função</text>
+    <text class="eixo" transform="translate(13 ${(mt + A - mb) / 2}) rotate(-90)" text-anchor="middle">complexidade</text>`;
+
+  const rotulados = new Set(pontos.filter(p => p.crap > 30).sort((a, b) => b.crap - a.crap).slice(0, 3));
+  let marcadores = '';
+  let rotulos = '';
+  let i = 0;
+  for (const grupo of grupos.values()) {
+    const p = grupo[0];
+    const cx = x(p.cob), cy = y(p.f.complexidade);
+    marcadores += `<g class="ponto" tabindex="0" data-grupo="${i++}" aria-label="${esc(grupo.map(g => g.f.nome).join(', '))}: complexidade ${p.f.complexidade}, cobertura ${Math.round(p.cob * 100)}%">
+      <circle class="alvo" cx="${cx}" cy="${cy}" r="12"/><circle class="marca serie-1" cx="${cx}" cy="${cy}" r="${grupo.length > 1 ? 6 : 5}"/></g>`;
+    const rotulado = grupo.find(g => rotulados.has(g));
+    if (rotulado) {
+      const direita = cx < L - 160;
+      rotulos += `<text class="rotulo-ponto" x="${cx + (direita ? 10 : -10)}" y="${cy + 4}" text-anchor="${direita ? 'start' : 'end'}">${esc(rotulado.f.nome)}${grupo.length > 1 ? ` +${grupo.length - 1}` : ''}</text>`;
+    }
+  }
+  secao.insertAdjacentHTML('beforeend', `<p class="discreto pequeno">Cada ponto é uma função. As do alto à esquerda são complexas e pouco testadas:
+      as de maior risco de mudança (CRAP acima de 30) aparecem com o nome.</p>
+    <svg class="dispersao" viewBox="0 0 ${L} ${A}" role="img" aria-label="Dispersão da complexidade pela cobertura de cada função">${svg}${marcadores}${rotulos}</svg>`);
+  const lista = [...grupos.values()];
+  secao.querySelectorAll('.ponto').forEach(g => {
+    const grupo = lista[Number(g.dataset.grupo)];
+    const p = grupo[0];
+    const nomes = grupo.map(q => q.f.nome);
+    ligarDica(g, nomes.length > 1 ? `${nomes.length} funções` : nomes[0], [
+      ...(nomes.length > 1 ? [['Funções', nomes.slice(0, 6).join(', ') + (nomes.length > 6 ? '…' : '')]] : []),
+      ['Complexidade', String(p.f.complexidade)],
+      ['Cobertura', `${numero(p.cob * 100, 0)}%`],
+      ['CRAP', numero(Math.max(...grupo.map(q => q.crap)))],
+    ]);
+  });
+}
+
+function blocoHalstead(secao, h) {
+  const itens = [
+    [numero(h.vocabulario, 0), 'vocabulário', `${h.operadoresDistintos} operadores e ${h.operandosDistintos} operandos distintos`],
+    [numero(h.tamanho, 0), 'tamanho', `${h.totalOperadores} operadores e ${h.totalOperandos} operandos no total`],
+    [numero(h.volume, 0), 'volume', 'Quanta informação o código carrega, em bits: tamanho × log₂(vocabulário).'],
+    [numero(h.dificuldade), 'dificuldade', 'Cresce com operadores distintos e operandos repetidos.'],
+    [numero(h.esforco, 0), 'esforço', 'Dificuldade × volume: esforço mental estimado.'],
+    [numero(h.bugsEstimados, 2), 'bugs estimados', 'Volume ÷ 3000: serve para comparar arquivos.'],
+  ];
+  secao.insertAdjacentHTML('beforeend', `<p class="discreto pequeno">Medidas a partir da contagem de operadores (palavras reservadas e símbolos) e operandos (nomes e valores).</p>
+    <div class="kpis kpis-mini">${itens.map(([v, r, d]) =>
+      `<div class="kpi" title="${esc(d)}"><div class="kpi-valor">${v}</div><div class="kpi-rotulo">${esc(r)}</div><div class="kpi-extra">${esc(d)}</div></div>`).join('')}</div>`);
+}
+
+function blocoTestes(secao, arq, m) {
+  const t = arq.metricasTestes;
+  const casos = arq.execucao?.testesExecutados;
+  const proporcao = m.linhasCodigo ? t.linhasCodigo / m.linhasCodigo : null;
+  const itens = [
+    [numero(t.linhasCodigo), 'linhas de teste'],
+    [numero(t.assercoes), 'asserções'],
+    ...(casos != null ? [[numero(casos), 'casos executados'], [numero(casos ? t.assercoes / casos : 0), 'asserções por caso']] : []),
+    [proporcao == null ? '—' : `${numero(proporcao)}×`, 'linhas de teste por linha de código'],
+  ];
+  secao.insertAdjacentHTML('beforeend', `<div class="kpis kpis-mini">${itens.map(([v, r]) =>
+    `<div class="kpi"><div class="kpi-valor">${v}</div><div class="kpi-rotulo">${esc(r)}</div></div>`).join('')}</div>`);
+}
+
+function tabelaFuncoes(secao, m, cobPorFuncao) {
+  const comCobertura = cobPorFuncao.size > 0;
+  const ordenadas = [...m.funcoes].sort((a, b) => b.complexidade - a.complexidade || a.linhaInicio - b.linhaInicio);
+  const linhas = ordenadas.map(f => {
+    const [faixa, classe] = faixaComplexidade(f.complexidade);
+    const cob = cobPorFuncao.get(f);
+    const valorCrap = cob === undefined ? null : crap(f.complexidade, cob);
+    const [faixaMi, classeMi] = f.indiceManutenibilidade == null ? ['', ''] : faixaManutenibilidade(f.indiceManutenibilidade);
+    return `<tr><td><code>${esc(f.nome)}</code></td><td>${f.linhaInicio}–${f.linhaFim}</td>
+      <td class="num">${f.linhas}</td><td class="num">${f.parametros}</td>
+      <td class="num">${f.complexidade} <span class="selo ${classe}">${faixa}</span></td>
+      <td class="num">${f.aninhamento}</td>
+      <td class="num">${f.indiceManutenibilidade == null ? '—' : `${numero(f.indiceManutenibilidade)}${classeMi === 'selo-ok' ? '' : ` <span class="selo ${classeMi}">${faixaMi}</span>`}`}</td>
+      ${comCobertura ? `<td class="num">${cob === undefined ? '—' : `${numero(cob * 100, 0)}%`}</td>
+      <td class="num">${valorCrap === null ? '—' : numero(valorCrap)}${valorCrap > 30 ? ' <span class="selo selo-erro">risco</span>' : ''}</td>` : ''}</tr>`;
+  }).join('');
+  secao.innerHTML = `<details class="tabela-funcoes" ${m.funcoes.length <= 12 ? 'open' : ''}>
+    <summary><h3>Tabela de funções (${m.funcoes.length})</h3></summary>
+    <div class="tabela-rolagem"><table class="tabela"><thead><tr><th>Função</th><th>Linhas</th><th class="num">Linhas de código</th>
+      <th class="num">Parâmetros</th><th class="num">Complexidade</th><th class="num">Aninhamento</th><th class="num">Manutenibilidade</th>
+      ${comCobertura ? '<th class="num">Cobertura</th><th class="num" title="complexidade² × (1 − cobertura)³ + complexidade">CRAP</th>' : ''}</tr></thead>
+    <tbody>${linhas}</tbody></table></div></details>`;
 }
 
 function painelExplicacao(painel, arq) {

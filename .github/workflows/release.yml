@@ -2,14 +2,14 @@ name: Publicar versão
 
 # Gera o pacote pronto (programa já compilado + instaladores) e o publica em Releases.
 # É esse pacote que os comandos de uma linha (baixar.sh / baixar.ps1) baixam.
-# Para publicar: crie e envie uma tag, por exemplo  git tag v2.4.0 && git push origin v2.4.0
+# Para publicar: crie e envie uma tag, por exemplo  git tag v2.5.0 && git push origin v2.5.0
 on:
   push:
     tags: [ "v*" ]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da versão a publicar (ex.: v2.4.0); é criada se não existir"
+        description: "Tag da versão a publicar (ex.: v2.5.0); é criada se não existir"
         required: true
 
 permissions:

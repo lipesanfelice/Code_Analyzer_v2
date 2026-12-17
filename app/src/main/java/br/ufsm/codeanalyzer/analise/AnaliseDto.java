@@ -3,6 +3,8 @@ package br.ufsm.codeanalyzer.analise;
 import br.ufsm.codeanalyzer.execucao.CasoTeste;
 import br.ufsm.codeanalyzer.execucao.Cobertura;
 import br.ufsm.codeanalyzer.execucao.Situacao;
+import br.ufsm.codeanalyzer.metricas.MetricasCodigo;
+import br.ufsm.codeanalyzer.metricas.MetricasTestes;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,7 +39,9 @@ public record AnaliseDto(
             Execucao execucao,
             ExecucaoManual execucaoManual,
             List<Tentativa> tentativas,
-            String erro) {
+            String erro,
+            MetricasCodigo metricas,
+            MetricasTestes metricasTestes) {
     }
 
     public record Execucao(

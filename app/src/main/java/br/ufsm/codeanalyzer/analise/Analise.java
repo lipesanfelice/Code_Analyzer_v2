@@ -4,6 +4,11 @@ import br.ufsm.codeanalyzer.entrada.ArquivoFonte;
 import br.ufsm.codeanalyzer.entrada.EntradaProjeto;
 import br.ufsm.codeanalyzer.execucao.ResultadoExecucao;
 import br.ufsm.codeanalyzer.execucao.Situacao;
+import br.ufsm.codeanalyzer.metricas.CalculadoraMetricas;
+import br.ufsm.codeanalyzer.metricas.MetricasCodigo;
+import br.ufsm.codeanalyzer.metricas.MetricasTestes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -13,12 +18,15 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Estado de uma análise em andamento. É alterada pela thread que processa a análise e lida
  * pelas requisições HTTP; todo acesso ao estado é sincronizado no próprio objeto.
  */
 public class Analise {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Analise.class);
 
     private final String id = UUID.randomUUID().toString();
     private final Clock relogio;
@@ -279,9 +287,31 @@ public class Analise {
         private ResultadoExecucao execucao;
         private AnaliseDto.ExecucaoManual execucaoManual;
         private String erro;
+        private final MetricasCodigo metricas;
+        private String testeMedido;
+        private MetricasTestes metricasTestes;
 
         EstadoArquivo(ArquivoFonte fonte) {
             this.fonte = fonte;
+            this.metricas = medir(() -> CalculadoraMetricas.calcular(fonte.conteudo(), fonte.linguagem()));
+        }
+
+        /** As métricas são um extra: um erro no cálculo não pode derrubar a análise. */
+        private <T> T medir(Supplier<T> calculo) {
+            try {
+                return calculo.get();
+            } catch (RuntimeException e) {
+                LOG.warn("Não foi possível calcular as métricas de {}: {}", fonte.caminho(), e.toString());
+                return null;
+            }
+        }
+
+        private MetricasTestes metricasTestes() {
+            if (codigoTeste != null && !codigoTeste.equals(testeMedido)) {
+                testeMedido = codigoTeste;
+                metricasTestes = medir(() -> CalculadoraMetricas.calcularTestes(codigoTeste, fonte.linguagem()));
+            }
+            return codigoTeste == null ? null : metricasTestes;
         }
 
         static AnaliseDto.Execucao dto(ResultadoExecucao r) {
@@ -292,7 +322,7 @@ public class Analise {
         AnaliseDto.Arquivo paraDto(int indice) {
             return new AnaliseDto.Arquivo(indice, fonte.caminho(), fonte.linguagem().id(), fonte.linguagem().nome(),
                     etapa, fonte.conteudo(), analise, nomeArquivoTeste, codigoTeste, explicacao, ferramenta, dto(execucao),
-                    execucaoManual, List.copyOf(tentativas), erro);
+                    execucaoManual, List.copyOf(tentativas), erro, metricas, metricasTestes());
         }
     }
 }

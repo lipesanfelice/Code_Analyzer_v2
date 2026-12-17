@@ -107,6 +107,9 @@ class AnaliseApiTest {
                 .andExpect(status().isAccepted())
                 .andExpect(header().exists("Location"))
                 .andExpect(jsonPath("$.arquivos[0].caminho").value("Soma.java"))
+                .andExpect(jsonPath("$.arquivos[0].metricas.funcoes[0].nome").exists())
+                .andExpect(jsonPath("$.arquivos[0].metricas.linhasCodigo").isNumber())
+                .andExpect(jsonPath("$.arquivos[0].metricasTestes").doesNotExist())
                 .andReturn();
         String id = json.readTree(r.getResponse().getContentAsString()).get("id").asText();
 
@@ -116,6 +119,7 @@ class AnaliseApiTest {
         assertThat(arq.at("/execucao/situacao").asText()).isEqualTo("APROVADO");
         assertThat(arq.at("/execucao/cobertura/linhasExecutadas").asInt()).isPositive();
         assertThat(arq.get("nomeArquivoTeste").asText()).isEqualTo("SomaTest.java");
+        assertThat(arq.at("/metricasTestes/assercoes").asInt()).isPositive();
 
         MvcResult download = mvc.perform(get("/api/analises/{id}/download", id))
                 .andExpect(status().isOk())

@@ -304,3 +304,112 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primaria
   .arquivo-meta { justify-content: flex-start; }
   .acoes .botao, .acoes-analise .botao { width: 100%; }
 }
+
+/* ------------------------------------------------------------------ aba Métricas */
+:root {
+  --serie-1: #257de0;
+  --serie-2: #f47230;
+  --serie-3: #00b894;
+  --grade: #e8ebf2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --serie-1: #338ced;
+    --serie-2: #e76624;
+    --serie-3: #00a888;
+    --grade: #262b3a;
+  }
+}
+.serie-1 { background: var(--serie-1); fill: var(--serie-1); }
+.serie-2 { background: var(--serie-2); fill: var(--serie-2); }
+.serie-3 { background: var(--serie-3); fill: var(--serie-3); }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.kpi { background: var(--superficie-2); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.kpi-valor { font-size: 1.45rem; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.kpi-rotulo { color: var(--texto-2); font-size: .85rem; }
+.kpi-extra { color: var(--texto-2); font-size: .78rem; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; }
+.kpi-extra code { font-size: .8rem; }
+.kpi-extra .selo { margin-right: 4px; }
+.kpis-mini .kpi-valor { font-size: 1.15rem; }
+
+.grafico { margin-top: 26px; }
+.grafico h3 { font-size: 1rem; margin: 0 0 2px; }
+.grafico > p { margin: 0 0 12px; }
+.nota-metricas { margin: 22px 0 0; }
+
+/* Barra segmentada (composição das linhas) */
+.segmentos { display: flex; gap: 2px; height: 28px; margin-top: 10px; }
+.segmento {
+  min-width: 3px; flex-basis: 0; display: flex; align-items: center; border-radius: 4px; white-space: nowrap;
+  color: #fff; font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; outline-offset: 2px;
+}
+.segmento span { padding-left: 8px; }
+/* Um bloco estreito demais não mostra o número: a dica e a tabela continuam com ele */
+.segmento { container-type: inline-size; }
+@container (max-width: 46px) { .segmento span { display: none; } }
+.legenda-grafico { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: .85rem; color: var(--texto-2); }
+.legenda-grafico span { display: inline-flex; align-items: center; gap: 6px; }
+.legenda-grafico i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.legenda-grafico b { color: var(--texto); font-variant-numeric: tabular-nums; }
+
+/* Barras horizontais (complexidade por função) */
+.barras { --nome: 190px; --folga: 12px; font-size: .85rem; }
+.barras-area { position: relative; padding: 22px 0 4px; }
+.barras-fundo { position: absolute; top: 0; bottom: 0; left: calc(var(--nome) + var(--folga)); right: 0; pointer-events: none; }
+.barras-fundo .grade { position: absolute; top: 22px; bottom: 0; border-left: 1px solid var(--grade); }
+.barras-fundo .referencia { position: absolute; top: 18px; bottom: 0; border-left: 1.5px dashed var(--texto-2); }
+.barras-fundo .referencia span {
+  position: absolute; top: -18px; left: 0; transform: translateX(-50%); white-space: nowrap;
+  color: var(--texto-2); font-size: .75rem;
+}
+.barra-linha {
+  position: relative; display: grid; grid-template-columns: var(--nome) 1fr; gap: var(--folga);
+  align-items: center; min-height: 26px; border-radius: 6px;
+}
+.barra-linha:hover, .barra-linha:focus-visible { background: color-mix(in srgb, var(--superficie-2) 70%, transparent); }
+.barra-linha:focus-visible { outline: 2px solid var(--primaria); outline-offset: 1px; }
+.barra-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.barra-nome code { font-size: .82rem; }
+.barra-trilho { position: relative; height: 16px; }
+.barra-valor { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
+.barra-numero {
+  position: absolute; top: 50%; transform: translateY(-50%); margin-left: 6px;
+  font-variant-numeric: tabular-nums; font-weight: 600; color: var(--texto); font-size: .8rem;
+}
+.barras-eixo { padding-left: calc(var(--nome) + var(--folga)); }
+.barras-marcas { position: relative; height: 18px; color: var(--texto-2); font-size: .75rem; }
+.barras-marcas span { position: absolute; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .barras { --nome: 110px; } }
+
+/* Dispersão (complexidade × cobertura) */
+.dispersao { width: 100%; height: auto; max-width: 760px; display: block; overflow: visible; }
+.dispersao .grade { stroke: var(--grade); stroke-width: 1; }
+.dispersao .eixo-base { stroke: var(--borda); stroke-width: 1; }
+.dispersao .eixo { fill: var(--texto-2); font-size: 12px; }
+.dispersao .referencia { stroke: var(--texto-2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.dispersao .referencia-texto { fill: var(--texto-2); font-size: 12px; }
+.dispersao .rotulo-ponto { fill: var(--texto); font-size: 12px; font-family: var(--mono); paint-order: stroke; stroke: var(--superficie); stroke-width: 3px; }
+.dispersao .alvo { fill: transparent; }
+.dispersao .marca { stroke: var(--superficie); stroke-width: 2; }
+.dispersao .ponto { outline: none; cursor: default; }
+.dispersao .ponto:hover .marca, .dispersao .ponto:focus-visible .marca { stroke: var(--texto); }
+
+/* Dica dos gráficos */
+.dica-grafico {
+  position: fixed; z-index: 50; pointer-events: none; max-width: 300px;
+  background: var(--superficie); color: var(--texto); border: 1px solid var(--borda);
+  border-radius: 8px; box-shadow: 0 6px 20px rgba(16, 24, 40, .16); padding: 8px 10px; font-size: .82rem;
+}
+.dica-grafico strong { display: block; font-family: var(--mono); font-size: .8rem; margin-bottom: 4px; overflow-wrap: anywhere; }
+.dica-grafico div { display: flex; justify-content: space-between; gap: 16px; }
+.dica-grafico span { color: var(--texto-2); }
+.dica-grafico b { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+
+.tabela-funcoes summary { cursor: pointer; list-style-position: inside; }
+.tabela-funcoes summary h3 { display: inline; font-size: 1rem; }
+.tabela-rolagem { overflow-x: auto; }
+.tabela-funcoes .tabela td .selo { margin-left: 4px; }
+@media (forced-colors: active) {
+  .segmento, .barra-valor { forced-color-adjust: none; border: 1px solid CanvasText; }
+}
