@@ -79,14 +79,41 @@ A página inicial mostra quais linguagens são executadas no servidor em uso.
 
 ## ▶️ Como executar
 
-### Instalação rápida (recomendado)
+### Jeito mais fácil: um comando (recomendado)
 
-Dois executáveis na raiz do projeto fazem tudo:
+Não precisa de Git nem de baixar nada antes. Copie o comando do seu sistema, cole e aperte Enter:
+
+**Windows** — abra o **PowerShell** (menu Iniciar → digite “PowerShell”) e cole:
+
+```powershell
+irm https://raw.githubusercontent.com/lipesanfelice/Code_Analyzer_v2/main/baixar.ps1 | iex
+```
+
+**Linux / macOS** — abra o **Terminal** e cole:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lipesanfelice/Code_Analyzer_v2/main/baixar.sh | bash
+```
+
+O comando baixa o programa **já compilado** para a pasta `CodeAnalyzer` da sua pasta pessoal, instala tudo o
+que falta (Java, Python, Node.js, Go, Ollama e o modelo de IA — veja a tabela abaixo), cria um **atalho
+“Code Analyzer”** e abre o programa no navegador. A instalação pode fazer algumas perguntas e demorar alguns
+minutos na primeira vez, principalmente pelo download do modelo de IA.
+
+**Nas próximas vezes, basta abrir o atalho “Code Analyzer”** (Área de Trabalho e menu Iniciar no Windows; menu de
+aplicativos no Linux; Mesa no macOS). Para **atualizar** o programa, rode o mesmo comando de novo: as
+configurações e as ferramentas já instaladas são mantidas.
+
+### Com o projeto clonado
+
+Se você já tem o código (`git clone`), dois executáveis na raiz do projeto fazem tudo:
 
 | | Windows | Linux / macOS |
 |---|---|---|
-| **1. Instalar** (uma vez) | dê dois cliques em `instalar.bat` | `./instalar.sh` |
-| **2. Abrir o programa** | dê dois cliques em `iniciar.bat` | `./iniciar.sh` |
+| **Abrir o programa** | dê dois cliques em `iniciar.bat` | `./iniciar.sh` |
+| Reinstalar ou mudar opções | dê dois cliques em `instalar.bat` | `./instalar.sh` |
+
+Na **primeira vez**, o `iniciar` chama o instalador sozinho; depois, só abre o programa.
 
 O **instalador** verifica o que já existe na máquina e instala apenas o que falta:
 
@@ -103,7 +130,8 @@ Os downloads vêm dos sites oficiais e têm o **checksum SHA-256 conferido**. Tu
 e o Ollama no Linux) e, para desinstalar, basta apagar a pasta. Por fim, o instalador compila o programa,
 escolhe o modelo de IA pela memória do computador (veja [IA local com o Ollama](#-ia-local-com-o-ollama)),
 baixa esse modelo uma única vez e grava a escolha no arquivo `.env`. Se você não quiser o Ollama, ele oferece
-usar uma chave gratuita da [Groq](https://console.groq.com/keys) no lugar.
+usar uma chave gratuita da [Groq](https://console.groq.com/keys) no lugar. Ele também cria o atalho
+“Code Analyzer”.
 
 O **inicializador** coloca essas ferramentas no `PATH`, mostra quais linguagens serão executadas, **abre o
 Ollama** se ele ainda não estiver rodando (e o fecha ao sair), avisa se o modelo não foi baixado, recompila o
@@ -111,8 +139,23 @@ programa se o código mudou, inicia o servidor (se a porta 8080 estiver ocupada,
 navegador. Para encerrar, pressione **Ctrl+C** (ou feche a janela, no Windows).
 
 Opções: `instalar.sh --sim` (sem perguntas), `--ollama` (troca para o Ollama um `.env` que usava outro provedor),
-`--sem-ia`, `--sem-compilar`; `iniciar.sh --porta 9090`, `--sem-navegador`.
-No Windows: `instalar.bat -Sim -Ollama -SemIa -SemCompilar`, `iniciar.bat -Porta 9090 -SemNavegador`.
+`--sem-ia`, `--sem-compilar`, `--sem-atalho`; `iniciar.sh --porta 9090`, `--sem-navegador`.
+No Windows: `instalar.bat -Sim -Ollama -SemIa -SemCompilar -SemAtalho`, `iniciar.bat -Porta 9090 -SemNavegador`.
+
+### Publicar uma versão pronta
+
+O comando de uma linha baixa o pacote da versão mais recente em
+[Releases](https://github.com/lipesanfelice/Code_Analyzer_v2/releases) (programa já compilado + instaladores).
+Para publicar uma versão nova, crie uma tag: o workflow `.github/workflows/release.yml` compila, roda os testes,
+monta `code-analyzer.zip` e `code-analyzer.tar.gz` e os publica.
+
+```bash
+git tag v2.4.0
+git push origin v2.4.0
+```
+
+Enquanto não houver nenhuma versão publicada, o comando baixa o código-fonte da `main` e o compila durante a
+instalação (funciona igual, só demora um pouco mais).
 
 ### Instalação manual
 
@@ -296,8 +339,9 @@ app/src/main/java/br/ufsm/codeanalyzer
 └── config/       configurações (application.yml)
 app/src/main/resources/static   interface web (index.html, app.js, estilo.css)
 app/src/test/java               testes unitários e de integração
-instalar.sh / instalar.bat      instalador das ferramentas (JDK, Python, Node.js, Go, Ollama) e compilação
-iniciar.sh / iniciar.bat        inicializador do servidor (abre o Ollama, se preciso)
+baixar.sh / baixar.ps1          comando de uma linha: baixa a versão pronta, instala e abre
+instalar.sh / instalar.bat      instalador das ferramentas (JDK, Python, Node.js, Go, Ollama), compilação e atalho
+iniciar.sh / iniciar.bat        inicializador do servidor (instala na primeira vez e abre o Ollama, se preciso)
 scripts/                        implementação dos scripts (bash e PowerShell)
 ```
 
@@ -351,6 +395,9 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 
 ## 🗒️ Histórico
 
+- **v2.4** — instalação com **um único comando** (sem Git), que baixa a versão pronta, instala tudo e abre o
+  programa; atalho “Code Analyzer” na Área de Trabalho/menu; o `iniciar` instala sozinho na primeira vez;
+  publicação automática do pacote pronto em Releases.
 - **v2.3** — a IA padrão passa a ser o **Ollama**, local e gratuito, sem chave de API (API nativa, com janela de
   contexto configurável); o instalador instala o Ollama e baixa o modelo adequado à memória do computador; o
   inicializador abre o Ollama quando preciso; a interface avisa se o Ollama está fechado ou o modelo não foi

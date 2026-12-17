@@ -18,12 +18,15 @@
 #           -Ollama        passa a usar o Ollama mesmo que o .env tenha outro provedor
 #           -SemIa         não configura a IA (Ollama ou chave de API)
 #           -SemCompilar   não compila o programa
+#           -SemAtalho     não cria o atalho "Code Analyzer" (Área de Trabalho e menu Iniciar)
 # =============================================================================
 param(
     [switch]$Sim,
     [switch]$Ollama,
     [Alias('SemChave')][switch]$SemIa,
-    [switch]$SemCompilar
+    [switch]$SemCompilar,
+    [switch]$SemAtalho,
+    [switch]$PeloIniciar   # uso interno: chamado pelo iniciar.ps1 na primeira execução
 )
 
 $ErrorActionPreference = 'Stop'
@@ -208,15 +211,18 @@ if ($v -ge $GoMinimo) {
 
 # ----------------------------------------------------------------- compilação
 if (-not $SemCompilar) {
-    Escrever-Titulo "Compilando o Code Analyzer"
-    Push-Location $Raiz
-    try {
-        & "$Raiz\gradlew.bat" --no-daemon -q bootJar
-        if ($LASTEXITCODE -ne 0) { Escrever-Erro "A compilação falhou (veja as mensagens acima)."; exit 1 }
-    } finally {
-        Pop-Location
+    if (Tem-Codigo-Fonte) {
+        Escrever-Titulo "Compilando o Code Analyzer"
+        if (-not (Compilar)) { Escrever-Erro "A compilação falhou (veja as mensagens acima)."; exit 1 }
+        Escrever-Ok "Programa gerado em app\build\libs\code-analyzer.jar"
+    } elseif (Test-Path $Jar) {
+        Escrever-Titulo "Code Analyzer"
+        Escrever-Ok "Programa já compilado (versão pronta)."
+    } else {
+        Escrever-Erro "Pacote incompleto: não há o programa (app\build\libs\code-analyzer.jar) nem o código-fonte."
+        Escrever-Erro "Baixe o Code Analyzer novamente (veja o README)."
+        exit 1
     }
-    Escrever-Ok "Programa gerado em app\build\libs\code-analyzer.jar"
 }
 
 # ----------------------------------------------------------------- IA (Ollama)
@@ -354,6 +360,32 @@ function Configurar-Ia {
 
 if (-not $SemIa) { Configurar-Ia }
 
+# ----------------------------------------------------------------- atalho
+function Criar-Atalho {
+    $shell = New-Object -ComObject WScript.Shell
+    $criados = @()
+    foreach ($pasta in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+        if (-not $pasta -or -not (Test-Path $pasta)) { continue }
+        $atalho = $shell.CreateShortcut((Join-Path $pasta 'Code Analyzer.lnk'))
+        $atalho.TargetPath = Join-Path $Raiz 'iniciar.bat'
+        $atalho.WorkingDirectory = $Raiz
+        $atalho.Description = 'Gera, executa e explica testes unitários com IA'
+        $atalho.Save()
+        $criados += $pasta
+    }
+    if ($criados.Count -eq 0) { throw "pasta da Área de Trabalho não encontrada" }
+}
+
+if (-not $SemAtalho) {
+    Escrever-Titulo "Atalho"
+    try {
+        Criar-Atalho
+        Escrever-Ok "Atalho ""Code Analyzer"" criado na Área de Trabalho e no menu Iniciar."
+    } catch {
+        Escrever-Aviso "Não foi possível criar o atalho ($($_.Exception.Message)); abra o programa com iniciar.bat"
+    }
+}
+
 # ----------------------------------------------------------------- resumo
 Escrever-Titulo "Resumo"
 $linhaJava = ((Executar 'javac' @('-version')).Texto -split "`r?`n" | Where-Object { $_ -match '^javac' } | Select-Object -First 1)
@@ -371,4 +403,7 @@ if ((Provedor-Ia) -eq 'ollama') {
 } else { $tIa = Provedor-Ia }
 Write-Host ("  {0,-10} {1}" -f 'IA', $tIa)
 Write-Host ""
-Escrever-Ok "Instalação concluída. Para abrir o programa, execute iniciar.bat"
+New-Item -ItemType Directory -Path $Ferramentas -Force | Out-Null
+Set-Content -Path $MarcaInstalado -Value (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+if ($PeloIniciar) { Escrever-Ok "Instalação concluída. Abrindo o programa..." }
+else { Escrever-Ok "Instalação concluída. Para abrir o programa, use o atalho ""Code Analyzer"" ou iniciar.bat" }

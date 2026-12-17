@@ -1,13 +1,14 @@
 ﻿# =============================================================================
 #  Code Analyzer — inicializador para Windows (chamado por iniciar.bat)
 #
+#  Na primeira execução, roda o instalador para instalar o que faltar.
 #  Coloca no PATH as ferramentas instaladas pelo instalar.bat (JDK, Python com
 #  pytest/coverage, Node.js e Go), confere o que está disponível, abre o Ollama
 #  (a IA local) se ele ainda não estiver rodando, recompila o programa se o
 #  código mudou, inicia o servidor e abre o navegador.
 #  Para encerrar, feche esta janela ou pressione Ctrl+C.
 #
-#  Opções:  -Porta N         porta HTTP (padrão: 8080, ou a variável PORT)
+#  Opções:  -Porta N         porta HTTP (padrão: PORT do .env ou do ambiente, ou 8080)
 #           -SemNavegador    não abre o navegador
 # =============================================================================
 param(
@@ -18,9 +19,20 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\ambiente.ps1"
 
-if ($Porta -le 0) { $Porta = if ($env:PORT) { [int]$env:PORT } else { 8080 } }
-
 Carregar-Ambiente
+if ($Porta -le 0) { $Porta = if (Config-Ia 'PORT') { [int](Config-Ia 'PORT') } else { 8080 } }   # PORT do ambiente ou do .env
+
+# ----------------------------------------------------------------- primeira execução
+if (-not (Test-Path $MarcaInstalado) -or (Versao-Java) -lt $JavaMinimo -or (-not (Test-Path $Jar) -and -not (Tem-Codigo-Fonte))) {
+    Escrever-Titulo "Primeira execução: instalando o que o Code Analyzer precisa"
+    $powershell = (Get-Process -Id $PID).Path
+    & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'instalar.ps1') -PeloIniciar
+    if ($LASTEXITCODE -ne 0) {
+        Escrever-Erro "A instalação não terminou. Corrija o problema indicado acima e abra o programa de novo."
+        exit 1
+    }
+    Carregar-Ambiente
+}
 
 # ----------------------------------------------------------------- ferramentas
 Escrever-Titulo "Ferramentas"
@@ -72,8 +84,8 @@ function Parar-Ollama {
 
 try {
     # ----------------------------------------------------------------- compilação
-    $precisaCompilar = -not (Test-Path $Jar)
-    if (-not $precisaCompilar) {
+    $precisaCompilar = (Tem-Codigo-Fonte) -and -not (Test-Path $Jar)
+    if ((Tem-Codigo-Fonte) -and -not $precisaCompilar) {
         $dataJar = (Get-Item $Jar).LastWriteTime
         $fontes = @(Get-ChildItem -Recurse -File (Join-Path $Raiz 'app\src')) +
             @(Get-Item (Join-Path $Raiz 'app\build.gradle'), (Join-Path $Raiz 'gradle\libs.versions.toml'))
@@ -81,13 +93,7 @@ try {
     }
     if ($precisaCompilar) {
         Escrever-Titulo "Compilando o Code Analyzer (o código mudou desde a última compilação)"
-        Push-Location $Raiz
-        try {
-            & "$Raiz\gradlew.bat" --no-daemon -q bootJar
-            if ($LASTEXITCODE -ne 0) { Escrever-Erro "A compilação falhou (veja as mensagens acima)."; exit 1 }
-        } finally {
-            Pop-Location
-        }
+        if (-not (Compilar)) { Escrever-Erro "A compilação falhou (veja as mensagens acima)."; exit 1 }
         Escrever-Ok "Programa gerado em app\build\libs\code-analyzer.jar"
     }
 

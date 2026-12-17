@@ -2,6 +2,7 @@
 # =============================================================================
 #  Code Analyzer — inicializador para Linux e macOS
 #
+#  Na primeira execução, roda o instalar.sh para instalar o que faltar.
 #  Coloca no PATH as ferramentas instaladas pelo instalar.sh (JDK, Python com
 #  pytest/coverage, Node.js e Go), confere o que está disponível, abre o Ollama
 #  (a IA local) se ele ainda não estiver rodando, recompila o programa se o
@@ -9,7 +10,7 @@
 #  Para encerrar, pressione Ctrl+C (o Ollama aberto por este script também é fechado).
 #
 #  Uso:  ./iniciar.sh [opções]
-#        --porta N         porta HTTP (padrão: 8080, ou a variável PORT)
+#        --porta N         porta HTTP (padrão: PORT do .env ou do ambiente, ou 8080)
 #        --sem-navegador   não abre o navegador
 #    -h, --ajuda           mostra esta ajuda
 #
@@ -21,20 +22,31 @@ RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/ambiente.sh
 source "$RAIZ/scripts/ambiente.sh"
 
-PORTA="${PORT:-8080}"
+PORTA="$(config_ia PORT)"   # variável de ambiente PORT ou PORT= no .env
+PORTA="${PORTA:-8080}"
 NAVEGADOR=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --porta) PORTA="${2:?informe o número da porta}"; shift ;;
     --porta=*) PORTA="${1#*=}" ;;
     --sem-navegador) NAVEGADOR=0 ;;
-    -h|--ajuda) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--ajuda) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) erro "Opção desconhecida: $1 (use --ajuda)"; exit 2 ;;
   esac
   shift
 done
 
 carregar_ambiente
+
+# ----------------------------------------------------------------- primeira execução
+if [ ! -f "$MARCA_INSTALADO" ] || [ "$(versao_java)" -lt "$JAVA_MINIMO" ] || { [ ! -f "$JAR" ] && ! tem_codigo_fonte; }; then
+  titulo "Primeira execução: instalando o que o Code Analyzer precisa"
+  if ! bash "$RAIZ/instalar.sh" --pelo-iniciar; then
+    erro "A instalação não terminou. Corrija o problema indicado acima e abra o programa de novo."
+    exit 1
+  fi
+  carregar_ambiente
+fi
 
 # ----------------------------------------------------------------- ferramentas
 titulo "Ferramentas"
@@ -100,9 +112,9 @@ fi
 
 # ----------------------------------------------------------------- compilação
 cd "$RAIZ"
-if [ ! -f "$JAR" ] || [ -n "$(find app/src app/build.gradle gradle/libs.versions.toml -newer "$JAR" -print -quit 2>/dev/null)" ]; then
+if tem_codigo_fonte && { [ ! -f "$JAR" ] || [ -n "$(find app/src app/build.gradle gradle/libs.versions.toml -newer "$JAR" -print -quit 2>/dev/null)" ]; }; then
   titulo "Compilando o Code Analyzer (o código mudou desde a última compilação)"
-  ./gradlew --no-daemon -q bootJar
+  compilar || { erro "A compilação falhou (veja as mensagens acima)."; exit 1; }
   ok "Programa gerado em app/build/libs/code-analyzer.jar"
 fi
 

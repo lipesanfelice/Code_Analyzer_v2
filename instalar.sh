@@ -19,6 +19,7 @@
 #        --ollama        passa a usar o Ollama mesmo que o .env tenha outro provedor
 #        --sem-ia        não configura a IA (Ollama ou chave de API)
 #        --sem-compilar  não compila o programa
+#        --sem-atalho    não cria o atalho "Code Analyzer" (menu de aplicativos / Mesa)
 #    -h, --ajuda         mostra esta ajuda
 # =============================================================================
 set -euo pipefail
@@ -31,13 +32,17 @@ SIM=0
 CONFIGURAR_IA=1
 FORCAR_OLLAMA=0
 COMPILAR=1
+ATALHO=1
+PELO_INICIAR=0
 for arg in "$@"; do
   case "$arg" in
+    --sem-atalho) ATALHO=0 ;;
+    --pelo-iniciar) PELO_INICIAR=1 ;;   # uso interno: chamado pelo iniciar.sh na primeira execução
     -s|--sim) SIM=1 ;;
     --ollama) FORCAR_OLLAMA=1 ;;
     --sem-ia|--sem-chave) CONFIGURAR_IA=0 ;;
     --sem-compilar) COMPILAR=0 ;;
-    -h|--ajuda) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--ajuda) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) erro "Opção desconhecida: $arg (use --ajuda)"; exit 2 ;;
   esac
 done
@@ -260,9 +265,18 @@ fi
 
 # ----------------------------------------------------------------- compilação
 if [ "$COMPILAR" = 1 ]; then
-  titulo "Compilando o Code Analyzer"
-  (cd "$RAIZ" && ./gradlew --no-daemon -q bootJar)
-  ok "Programa gerado em app/build/libs/code-analyzer.jar"
+  if tem_codigo_fonte; then
+    titulo "Compilando o Code Analyzer"
+    compilar || { erro "A compilação falhou (veja as mensagens acima)."; exit 1; }
+    ok "Programa gerado em app/build/libs/code-analyzer.jar"
+  elif [ -f "$JAR" ]; then
+    titulo "Code Analyzer"
+    ok "Programa já compilado (versão pronta)."
+  else
+    erro "Pacote incompleto: não há o programa (app/build/libs/code-analyzer.jar) nem o código-fonte."
+    erro "Baixe o Code Analyzer novamente (veja o README)."
+    exit 1
+  fi
 fi
 
 # ----------------------------------------------------------------- IA (Ollama)
@@ -398,6 +412,54 @@ if [ "$CONFIGURAR_IA" = 1 ]; then
   configurar_ia
 fi
 
+# ----------------------------------------------------------------- atalho
+# Texto seguro para o campo Exec de um arquivo .desktop (entre aspas)
+escapar_desktop() {
+  local t="$1"
+  t="${t//\\/\\\\}"; t="${t//\"/\\\"}"; t="${t//\$/\\\$}"; t="${t//\`/\\\`}"; t="${t//%/%%}"
+  printf '%s' "$t"
+}
+
+criar_atalho() {
+  if [ "$SO" = mac ]; then
+    [ -d "$HOME/Desktop" ] || return 0
+    local atalho="$HOME/Desktop/Code Analyzer.command"
+    printf '#!/bin/bash\n# Atalho do Code Analyzer (criado pelo instalar.sh)\nexec %q\n' "$RAIZ/iniciar.sh" > "$atalho"
+    chmod +x "$atalho"
+    ok "Atalho criado na Mesa: \"Code Analyzer\" (dois cliques para abrir)."
+  else
+    local menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications" mesa="" arquivo
+    mkdir -p "$menu"
+    arquivo="$menu/code-analyzer.desktop"
+    {
+      echo "[Desktop Entry]"
+      echo "Type=Application"
+      echo "Name=Code Analyzer"
+      echo "Comment=Gera, executa e explica testes unitários com IA"
+      echo "Exec=\"$(escapar_desktop "$RAIZ/iniciar.sh")\""
+      echo "Path=$RAIZ"
+      echo "Terminal=true"
+      echo "Icon=utilities-terminal"
+      echo "Categories=Development;"
+    } > "$arquivo"
+    chmod +x "$arquivo"
+    command -v xdg-user-dir >/dev/null 2>&1 && mesa="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    if [ -n "$mesa" ] && [ "$mesa" != "$HOME" ] && [ -d "$mesa" ]; then
+      cp "$arquivo" "$mesa/code-analyzer.desktop"
+      chmod +x "$mesa/code-analyzer.desktop"
+      command -v gio >/dev/null 2>&1 && gio set "$mesa/code-analyzer.desktop" metadata::trusted true >/dev/null 2>&1 || true
+      ok "Atalho \"Code Analyzer\" criado no menu de aplicativos e na área de trabalho."
+    else
+      ok "Atalho \"Code Analyzer\" criado no menu de aplicativos."
+    fi
+  fi
+}
+
+if [ "$ATALHO" = 1 ]; then
+  titulo "Atalho"
+  criar_atalho || aviso "Não foi possível criar o atalho; abra o programa com ./iniciar.sh"
+fi
+
 # ----------------------------------------------------------------- resumo
 titulo "Resumo"
 printf '  %-10s %s\n' "Java" "$(javac -version 2>&1 | grep '^javac' | head -1)"
@@ -418,4 +480,9 @@ else
   printf '  %-10s %s\n' "IA" "$(provedor_ia)"
 fi
 echo
-ok "Instalação concluída. Para abrir o programa, execute: ./iniciar.sh"
+mkdir -p "$FERRAMENTAS" && date '+%Y-%m-%d %H:%M:%S' > "$MARCA_INSTALADO"
+if [ "$PELO_INICIAR" = 1 ]; then
+  ok "Instalação concluída. Abrindo o programa…"
+else
+  ok "Instalação concluída. Para abrir o programa, use o atalho \"Code Analyzer\" ou execute: ./iniciar.sh"
+fi

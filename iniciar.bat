@@ -1,5 +1,6 @@
 @echo off
 rem Code Analyzer - inicia o servidor e abre o navegador.
+rem Na primeira vez, instala antes o que faltar (instalar.bat).
 rem Opcoes: -Porta N  -SemNavegador
 setlocal
 cd /d "%~dp0"

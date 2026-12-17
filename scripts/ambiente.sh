@@ -5,6 +5,7 @@
 FERRAMENTAS="$RAIZ/.ferramentas"
 VENV="$FERRAMENTAS/python"
 JAR="$RAIZ/app/build/libs/code-analyzer.jar"
+MARCA_INSTALADO="$FERRAMENTAS/instalado"   # criado pelo instalar.sh ao terminar
 
 JAVA_MINIMO=21
 NODE_MINIMO=22
@@ -40,6 +41,14 @@ carregar_ambiente() {
     javac_real="$(readlink -f "$javac_real" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$javac_real" 2>/dev/null || echo "$javac_real")"
     export JAVA_HOME="${javac_real%/bin/javac}"
   fi
+}
+
+# A pasta tem o código-fonte (clone do repositório) ou só o programa pronto (pacote de uma versão)?
+tem_codigo_fonte() { [ -f "$RAIZ/gradlew" ] && [ -d "$RAIZ/app/src" ]; }
+
+# Compila o programa (bootJar) com o Gradle do projeto
+compilar() {
+  (cd "$RAIZ" && bash ./gradlew --no-daemon -q bootJar)
 }
 
 # Versão principal de cada ferramenta (0 se ausente)

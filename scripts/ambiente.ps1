@@ -6,6 +6,7 @@ $Raiz = Split-Path -Parent $PSScriptRoot
 $Ferramentas = Join-Path $Raiz '.ferramentas'
 $Venv = Join-Path $Ferramentas 'python'
 $Jar = Join-Path $Raiz 'app\build\libs\code-analyzer.jar'
+$MarcaInstalado = Join-Path $Ferramentas 'instalado'   # criado pelo instalar.ps1 ao terminar
 
 $JavaMinimo = 21
 $NodeMinimo = 22
@@ -77,6 +78,23 @@ function Carregar-Ambiente {
     if (-not $env:JAVA_HOME) {
         $javac = Get-Command javac -ErrorAction SilentlyContinue
         if ($javac) { $env:JAVA_HOME = Split-Path -Parent (Split-Path -Parent $javac.Source) }
+    }
+}
+
+# A pasta tem o código-fonte (clone do repositório) ou só o programa pronto (pacote de uma versão)?
+function Tem-Codigo-Fonte {
+    return ((Test-Path (Join-Path $Raiz 'gradlew.bat')) -and (Test-Path (Join-Path $Raiz 'app\src')))
+}
+
+# Compila o programa (bootJar) com o Gradle do projeto; devolve $true se deu certo
+function Compilar {
+    Push-Location $Raiz
+    try {
+        # Out-Host: a saída do Gradle vai para a tela, não para o valor devolvido
+        & (Join-Path $Raiz 'gradlew.bat') --no-daemon -q bootJar | Out-Host
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        Pop-Location
     }
 }
 

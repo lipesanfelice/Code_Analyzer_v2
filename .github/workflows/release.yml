@@ -1,0 +1,62 @@
+name: Publicar versão
+
+# Gera o pacote pronto (programa já compilado + instaladores) e o publica em Releases.
+# É esse pacote que os comandos de uma linha (baixar.sh / baixar.ps1) baixam.
+# Para publicar: crie e envie uma tag, por exemplo  git tag v2.4.0 && git push origin v2.4.0
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da versão a publicar (ex.: v2.4.0); é criada se não existir"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    name: Pacote e release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar e testar
+        run: ./gradlew build
+
+      - name: Montar o pacote
+        run: |
+          set -euo pipefail
+          P=pacote/code-analyzer
+          mkdir -p "$P/app/build/libs"
+          cp app/build/libs/code-analyzer.jar "$P/app/build/libs/"
+          cp -R scripts "$P/"
+          cp instalar.sh iniciar.sh instalar.bat iniciar.bat baixar.sh baixar.ps1 README.md "$P/"
+          chmod +x "$P"/*.sh
+          (cd pacote && tar -czf ../code-analyzer.tar.gz code-analyzer && zip -qr -X ../code-analyzer.zip code-analyzer)
+          ls -l code-analyzer.tar.gz code-analyzer.zip
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" code-analyzer.zip code-analyzer.tar.gz --clobber
+          else
+            gh release create "$TAG" code-analyzer.zip code-analyzer.tar.gz \
+              --target "$GITHUB_SHA" --title "Code Analyzer $TAG" --generate-notes
+          fi

@@ -45,10 +45,10 @@ jobs:
 
       - name: Verificar os scripts de instalação e inicialização
         run: |
-          shellcheck -x instalar.sh iniciar.sh scripts/ambiente.sh
+          shellcheck -x instalar.sh iniciar.sh baixar.sh scripts/ambiente.sh
           pwsh -NoProfile -Command '
             $falhou = $false
-            foreach ($f in Get-ChildItem scripts/*.ps1) {
+            foreach ($f in @(Get-ChildItem scripts/*.ps1) + @(Get-Item baixar.ps1)) {
               $erros = $null
               [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$erros) | Out-Null
               foreach ($e in $erros) { Write-Host "$($f.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $falhou = $true }
