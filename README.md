@@ -154,8 +154,8 @@ Para publicar uma versão nova, crie uma tag: o workflow `.github/workflows/rele
 monta `code-analyzer.zip` e `code-analyzer.tar.gz` e os publica.
 
 ```bash
-git tag v2.5.0
-git push origin v2.5.0
+git tag v2.5.1
+git push origin v2.5.1
 ```
 
 Enquanto não houver nenhuma versão publicada, o comando baixa o código-fonte da `main` e o compila durante a
@@ -403,6 +403,8 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 
 ## 🗒️ Histórico
 
+- **v2.5.1** — quando o código enviado não compila sozinho, as abas Execução e Executar testes explicam o
+  motivo e mostram os erros do compilador; esses arquivos deixam de ser oferecidos para execução.
 - **v2.5** — aba **Métricas** em cada arquivo, com indicadores, composição das linhas, complexidade ciclomática
   por função, dispersão complexidade × cobertura (CRAP), Halstead, números dos testes gerados e tabela de
   funções; as métricas também entram no `RELATORIO.md` e na API (`arquivos[i].metricas`).
