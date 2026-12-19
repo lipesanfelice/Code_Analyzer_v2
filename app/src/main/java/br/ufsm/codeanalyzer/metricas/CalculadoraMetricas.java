@@ -130,9 +130,10 @@ public final class CalculadoraMetricas {
                 case GO -> new Sintaxe(barras, blocoC, "\"'`", List.of(), false, false, false, false, exigir("func"), false,
                         Pattern.compile("\\b(?:if|for|case)\\b|&&|\\|\\|"), PALAVRAS_GO, null, "", false);
                 case RUST -> new Sintaxe(barras, blocoC, "\"", List.of(), false, true, false, false, exigir("fn"), false,
-                        Pattern.compile("\\b(?:if|for|while)\\b|=>|&&|\\|\\|"), PALAVRAS_RUST, null, "", false);
+                        Pattern.compile("\\b(?:if|for|while)\\b|(?<!\\b_\\s{0,4})=>|&&|\\|\\|"), PALAVRAS_RUST, null, "", false);
                 case KOTLIN -> new Sintaxe(barras, blocoC, "\"'", List.of("\"\"\""), false, false, false, false, exigir("fun|constructor"),
-                        false, Pattern.compile("\\b(?:if|for|while|catch|when)\\b|&&|\\|\\||\\?:"), PALAVRAS_KOTLIN, "${", "\"", false);
+                        false, Pattern.compile("(?m)\\b(?:if|for|while|catch)\\b|&&|\\|\\||\\?:"
+                                + "|^(?![^\\n]*\\b(?:else|fun)\\b)[^{}:\\n]*[^{}:\\s][^{}:\\n]*->"), PALAVRAS_KOTLIN, "${", "\"", false);
                 case PHP -> new Sintaxe(List.of("//", "#"), blocoC, "\"'`", List.of(), false, false, false, false, exigir("function"),
                         false, Pattern.compile(baseC + "|\\b(?:foreach|elseif|and|or)\\b|\\?\\?"), PALAVRAS_PHP, null, "", false);
                 case JAVASCRIPT, TYPESCRIPT -> new Sintaxe(barras, blocoC, "\"'`", List.of(), false, false, false, false, null,
@@ -530,6 +531,8 @@ public final class CalculadoraMetricas {
         int n = t.length();
         // Pares de chaves
         int[] par = new int[n];
+        int[] abertura = new int[n];
+        Arrays.fill(abertura, -1);
         Deque<Integer> pilha = new ArrayDeque<>();
         List<Integer> aberturas = new ArrayList<>();
         for (int i = 0; i < n; i++) {
@@ -538,16 +541,16 @@ public final class CalculadoraMetricas {
                 pilha.push(i);
                 aberturas.add(i);
             } else if (c == '}' && !pilha.isEmpty()) {
-                par[pilha.pop()] = i;
+                int a = pilha.pop();
+                par[a] = i;
+                abertura[i] = a;
             }
         }
         while (!pilha.isEmpty()) par[pilha.pop()] = n - 1;
 
         List<Bruta> funcoes = new ArrayList<>();
         for (int abre : aberturas) {
-            int limite = abre - 1;
-            while (limite >= 0 && ";{}".indexOf(t.charAt(limite)) < 0) limite--;
-            int inicioCabecalho = limite + 1;
+            int inicioCabecalho = inicioDoCabecalho(t, abre, abertura);
             Cabecalho cab = cabecalho(t, inicioCabecalho, abre);
             if (cab == null) continue;
             String[] nomeParams = identificarFuncao(cab.texto, sx);
@@ -561,6 +564,40 @@ public final class CalculadoraMetricas {
     }
 
     private record Cabecalho(String texto, int inicio) {
+    }
+
+    /**
+     * Volta da chave até o último ; { } que encerra a instrução anterior. Chaves e ; dentro dos
+     * parênteses da assinatura (desestruturação, tipos de objeto, for) ou de um genérico
+     * ({@code <T extends { id: number }>}) fazem parte do cabeçalho.
+     */
+    private static int inicioDoCabecalho(String t, int abre, int[] abertura) {
+        int profundidade = 0;
+        int i = abre - 1;
+        while (i >= 0) {
+            char c = t.charAt(i);
+            if (c == ')') {
+                profundidade++;
+            } else if (c == '(') {
+                // Sem par: a chave está dentro de uma chamada; o cabeçalho fica desbalanceado e é descartado
+                if (profundidade > 0) profundidade--;
+            } else if (c == '}' && abertura[i] >= 0 && (profundidade > 0 || seguidoDe(t, i + 1, '>'))) {
+                i = abertura[i] - 1;                     // pula o bloco { ... } inteiro
+                continue;
+            } else if (c == ';' && profundidade > 0) {
+                // ; dentro de parênteses: cabeçalho de for
+            } else if (";{}".indexOf(c) >= 0) {
+                break;
+            }
+            i--;
+        }
+        return i + 1;
+    }
+
+    private static boolean seguidoDe(String t, int de, char esperado) {
+        int k = de;
+        while (k < t.length() && Character.isWhitespace(t.charAt(k))) k++;
+        return k < t.length() && t.charAt(k) == esperado;
     }
 
     /**
@@ -668,6 +705,7 @@ public final class CalculadoraMetricas {
                 if (c == '>') saldo++;
                 else if (c == '<' && --saldo == 0) break;
             }
+            if (j < 0) return null;                    // o "<" ficou fora do cabeçalho
             j--;
             while (j >= 0 && Character.isWhitespace(cab.charAt(j))) j--;
         }

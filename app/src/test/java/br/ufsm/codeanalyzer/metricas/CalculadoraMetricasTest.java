@@ -3,11 +3,13 @@ package br.ufsm.codeanalyzer.metricas;
 import br.ufsm.codeanalyzer.linguagem.Linguagem;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 class CalculadoraMetricasTest {
 
@@ -187,7 +189,7 @@ class CalculadoraMetricasTest {
                 """, Linguagem.RUST);
         assertThat(rust.funcoes()).extracting(MetricasCodigo.Funcao::nome).containsExactly("proximo");
         assertThat(porNome(rust).get("proximo").parametros()).isEqualTo(1);
-        assertThat(porNome(rust).get("proximo").complexidade()).isEqualTo(3);
+        assertThat(porNome(rust).get("proximo").complexidade()).isEqualTo(2);   // o braço _ => não conta
 
         MetricasCodigo c = CalculadoraMetricas.calcular("""
                 #include <stdio.h>
@@ -268,6 +270,225 @@ class CalculadoraMetricasTest {
                 end
                 """, Linguagem.RUBY);
         assertThat(ruby.funcoes()).singleElement().satisfies(f -> assertThat(f.complexidade()).isEqualTo(2));
+    }
+
+    @Test
+    void typescriptComGenericosEDesestruturacao() {
+        MetricasCodigo m = CalculadoraMetricas.calcular("""
+                export interface Movimento {
+                  valor: number;
+                  tipo: 'credito' | 'debito';
+                }
+
+                export class Conta {
+                  private saldo: number;
+
+                  constructor(inicial: number) {
+                    if (inicial < 0) throw new Error('negativo');
+                    this.saldo = inicial;
+                  }
+
+                  public sacar(v: number): void {
+                    if (v <= 0 || v > this.saldo) {
+                      throw new Error('inválido');
+                    }
+                    this.saldo -= v;
+                  }
+
+                  aplicar(movs: Movimento[]): number {
+                    for (const m of movs) {
+                      this.saldo += m.tipo === 'credito' ? m.valor : -m.valor;
+                    }
+                    return this.saldo;
+                  }
+                }
+
+                export function classificar<T extends { saldo: number }>(c: T): string {
+                  return c.saldo > 1000 ? 'alto' : 'baixo';
+                }
+
+                export const media = (xs: number[]): number => {
+                  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+                };
+
+                export function Cartao({ titulo, filhos }: { titulo: string; filhos: string[] }): string {
+                  if (!filhos.length) return titulo;
+                  return `${titulo}: ${filhos.join(', ')}`;
+                }
+""", Linguagem.TYPESCRIPT);
+
+        assertThat(m.funcoes()).extracting(MetricasCodigo.Funcao::nome)
+                .containsExactly("constructor", "sacar", "aplicar", "classificar", "media", "Cartao");
+        Map<String, MetricasCodigo.Funcao> f = porNome(m);
+        assertThat(f.get("classificar").complexidade()).isEqualTo(2);
+        assertThat(f.get("Cartao").parametros()).isEqualTo(1);   // um objeto desestruturado
+        assertThat(f.get("Cartao").complexidade()).isEqualTo(2);
+    }
+
+    @Test
+    void kotlinContaCadaRamoDoWhen() {
+        MetricasCodigo m = CalculadoraMetricas.calcular("""
+                fun classificar(saldo: Double): String = when {
+                    saldo > 1000 -> "alto"
+                    saldo > 100 -> "médio"
+                    else -> "baixo"
+                }
+
+                fun dobrar(xs: List<Int>, f: (Int) -> Int): List<Int> {
+                    return xs.map { x -> f(x) * 2 }
+                }
+""", Linguagem.KOTLIN);
+
+        Map<String, MetricasCodigo.Funcao> f = porNome(m);
+        assertThat(f.get("classificar").complexidade()).isEqualTo(3);   // dois ramos além do else
+        assertThat(f.get("dobrar").complexidade()).isEqualTo(1);        // (Int) -> Int e lambda não são decisões
+        assertThat(f.get("dobrar").parametros()).isEqualTo(2);
+    }
+
+    @Test
+    void csharpPhpECpp() {
+        assertThat(porNome(CalculadoraMetricas.calcular("""
+                using System;
+                using System.Collections.Generic;
+                using System.Linq;
+
+                namespace Banco
+                {
+                    public class Conta
+                    {
+                        public decimal Saldo { get; private set; }
+
+                        public Conta(decimal inicial)
+                        {
+                            if (inicial < 0) throw new ArgumentException("negativo");
+                            Saldo = inicial;
+                        }
+
+                        public void Sacar(decimal v)
+                        {
+                            if (v <= 0 || v > Saldo)
+                            {
+                                throw new InvalidOperationException("inválido");
+                            }
+                            Saldo -= v;
+                        }
+
+                        public static decimal Total(IEnumerable<Conta> contas)
+                        {
+                            return contas.Where(c => c.Saldo > 0).Sum(c => c.Saldo);
+                        }
+
+                        public string Classificar() => Saldo > 1000 ? "alto" : "baixo";
+                    }
+                }
+""", Linguagem.CSHARP))).containsOnlyKeys("Conta", "Sacar", "Total")
+                .hasEntrySatisfying("Sacar", f -> assertThat(f.complexidade()).isEqualTo(3));
+
+        assertThat(porNome(CalculadoraMetricas.calcular("""
+                <?php
+
+                namespace Banco;
+
+                class Conta
+                {
+                    private float $saldo;
+
+                    public function __construct(float $inicial)
+                    {
+                        if ($inicial < 0) {
+                            throw new \\InvalidArgumentException("negativo");
+                        }
+                        $this->saldo = $inicial;
+                    }
+
+                    public function sacar(float $v): void
+                    {
+                        if ($v <= 0 || $v > $this->saldo) {
+                            throw new \\RuntimeException("inválido: {$v}");
+                        }
+                        $this->saldo -= $v;
+                    }
+
+                    public static function total(array $contas): float
+                    {
+                        return array_sum(array_map(fn($c) => $c->saldo ?? 0, $contas));
+                    }
+                }
+
+                function classificar(float $saldo): string
+                {
+                    foreach ([1000 => 'alto', 100 => 'médio'] as $limite => $nome) {
+                        if ($saldo > $limite) return $nome;
+                    }
+                    return 'baixo';
+                }
+""", Linguagem.PHP))).containsOnlyKeys("__construct", "sacar", "total", "classificar")
+                .hasEntrySatisfying("classificar", f -> assertThat(f.complexidade()).isEqualTo(3));
+
+        assertThat(porNome(CalculadoraMetricas.calcular("""
+                #include <stdexcept>
+                #include <string>
+                #include <vector>
+
+                namespace banco {
+
+                class Conta {
+                public:
+                    explicit Conta(double inicial) : saldo_(inicial) {
+                        if (inicial < 0) throw std::invalid_argument("negativo");
+                    }
+
+                    void sacar(double v) {
+                        if (v <= 0 || v > saldo_) {
+                            throw std::runtime_error("inválido");
+                        }
+                        saldo_ -= v;
+                    }
+
+                    double saldo() const { return saldo_; }
+
+                private:
+                    double saldo_;
+                };
+
+                std::string classificar(const Conta &c) {
+                    return c.saldo() > 1000 ? "alto" : "baixo";
+                }
+
+                template <typename T>
+                T soma(const std::vector<T> &xs) {
+                    T total{};
+                    for (const auto &x : xs) total += x;
+                    return total;
+                }
+
+                }  // namespace banco
+""", Linguagem.CPP))).containsOnlyKeys("Conta", "sacar", "saldo", "classificar", "soma")
+                .hasEntrySatisfying("sacar", f -> assertThat(f.complexidade()).isEqualTo(3));
+    }
+
+    /** Código incompleto, quebrado ou de outra linguagem nunca pode derrubar o cálculo. */
+    @Test
+    void nuncaFalhaComCodigoIncompletoOuDeOutraLinguagem() {
+        List<String> amostras = List.of(
+                "class A { void f(int x) { if (x > 0) { g(`${x ? `<b>` : ''}`); } } }",
+                "def f(x):\n    \"\"\"doc\n    return [y for y in x if y]\n",
+                "fn f<'a>(x: &'a str) -> &'a str { match x { _ => x } }",
+                "function f<T extends { id: number }>({ a, b }: { a: T; b: T }) { return /[}{]/.test(a) }",
+                "fun f() = \"${if (x) \"a\" else \"b\"}\"\nclass B { init { when { x -> 1 } } }",
+                "def g\n  \"#{a ? \"b\" : 'c'}\"\nend",
+                "int main() { /* nunca fecha", "}}}{{{)))(((>>><<<'\"`");
+        for (String amostra : amostras) {
+            for (int fim = 0; fim <= amostra.length(); fim++) {
+                String trecho = amostra.substring(0, fim);
+                for (Linguagem l : Linguagem.values()) {
+                    assertThatCode(() -> {
+                        CalculadoraMetricas.calcular(trecho, l);
+                        CalculadoraMetricas.calcularTestes(trecho, l);
+                    }).as("%s: %s", l, trecho).doesNotThrowAnyException();
+                }
+            }
+        }
     }
 
     @Test
