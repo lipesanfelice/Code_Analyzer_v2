@@ -404,7 +404,9 @@ usuário. Em um servidor público, execute a aplicação em um contêiner descar
 ## 🗒️ Histórico
 
 - **v2.5.1** — quando o código enviado não compila sozinho, as abas Execução e Executar testes explicam o
-  motivo e mostram os erros do compilador; esses arquivos deixam de ser oferecidos para execução.
+  motivo e mostram os erros do compilador; esses arquivos deixam de ser oferecidos para execução. Métricas:
+  correção no TypeScript (genéricos com chaves impediam a aba de aparecer), funções com parâmetros
+  desestruturados reconhecidas, e cada ramo do `when` (Kotlin) conta na complexidade.
 - **v2.5** — aba **Métricas** em cada arquivo, com indicadores, composição das linhas, complexidade ciclomática
   por função, dispersão complexidade × cobertura (CRAP), Halstead, números dos testes gerados e tabela de
   funções; as métricas também entram no `RELATORIO.md` e na API (`arquivos[i].metricas`).
